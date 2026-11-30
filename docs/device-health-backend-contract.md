@@ -37,9 +37,10 @@ installed card. Category migration and the default catalog transition require
 separate confirmation with HACS and an end-to-end fresh and upgrade test.
 Do not describe this draft as an automatic Dashboard-to-integration migration.
 
-The component uses the asynchronous static-path API introduced in HA 2024.7,
-so the HACS minimum is 2024.7.0. A runtime version matrix and the minimum
-supported version for the whole integration remain subject to QA.
+The unpublished Integration release target requires HA 2025.2.0. Validate
+qualifies its native runtime matrix on 2025.2.0 (minimum), 2026.11.3 (stable),
+and 2026.12.0b3 (beta). This does not rewrite the public Dashboard 4.3.1
+metadata: it retains its HA 2024.1 minimum and remains the available rollback.
 
 References:
 - https://www.hacs.xyz/docs/publish/integration/

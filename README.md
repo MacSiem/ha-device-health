@@ -79,13 +79,13 @@ remain unknown and do not become a zero signal value.
 
 ## Installation / Instalacja
 
-The public Dashboard 4.3.1 declares Home Assistant 2024.1 as its minimum. The
-minimum for the future Integration release is **not yet established**: its source
-compatibility and runtime still need verification. This candidate currently sets
-`homeassistant: 2024.7.0` in `hacs.json`; that is a distribution gate, not proof
-of compatibility. Integration installation applies **after** the announced
-Dashboard transition period and availability in HACS; until then keep using the
-Dashboard release.
+The public Dashboard 4.3.1 declares Home Assistant 2024.1 as its minimum and
+remains the available public rollback. The unpublished Integration release target
+requires Home Assistant 2025.2.0. Its source compatibility and runtime are
+qualified in the native Core matrix; the `homeassistant: 2025.2.0` value in
+`hacs.json` is still a distribution gate, not proof of compatibility by itself.
+Integration installation applies **after** the announced Dashboard transition
+period and availability in HACS; until then keep using the Dashboard release.
 
 **Planned transition:** After a transition period, the current Device Health
 Dashboard listing will be removed from the catalog. Its successor will be an
@@ -117,12 +117,13 @@ submitted. During catalog propagation, the Dashboard entry can still point to
 that Integration release. This package retains the root `ha-device-health.js`
 and the existing Dashboard resource path for compatibility; their presence
 alone does not prove that HACS will install or update both categories correctly.
-The candidate’s shared `hacs.json` minimum of 2024.7 can prevent the new
-release from being offered or downloaded on HA 2024.1–2024.6 even while the
+The candidate’s shared `hacs.json` minimum of 2025.2 can prevent the new
+release from being offered or downloaded on HA 2024.1–2025.1 even while the
 catalog still calls it Dashboard. The published 4.3.1 tag retains its own 2024.1
-minimum; retaining or selecting that version and its existing resource must be
-verified in HACS, not assumed. This compatibility tradeoff requires owner review
-before release; do not change the published 4.3.1 metadata.
+minimum and remains the available public rollback; retaining or selecting that
+version and its existing resource must be verified in HACS, not assumed. This
+compatibility tradeoff requires owner review before release; do not change the
+published 4.3.1 metadata.
 
 Before release, test the **exact stable release** in an isolated HA/HACS setup:
 update an existing Dashboard installation while the catalog still says Dashboard,
@@ -135,12 +136,13 @@ Wydanie Integration musi być dostępne przed zgłoszeniem zmiany kategorii HACS
 Podczas propagacji katalog może nadal wskazywać Dashboard, ale pobierać najnowsze
 wydanie Integration. Pakiet zachowuje główny `ha-device-health.js` i dotychczasową
 ścieżkę zasobu Dashboard; sama ich obecność nie dowodzi poprawnej instalacji i
-aktualizacji w obu kategoriach. Wspólne minimum kandydata 2024.7 w `hacs.json`
+aktualizacji w obu kategoriach. Wspólne minimum kandydata 2025.2 w `hacs.json`
 może zablokować oferowanie lub
-pobranie nowej wersji na HA 2024.1–2024.6 jeszcze pod kategorią Dashboard.
-Opublikowany tag 4.3.1 zachowuje własne minimum 2024.1; zachowanie albo wybór tej
-wersji i jej zasobu trzeba sprawdzić w HACS. Ten kompromis wymaga oceny ownera
-przed wydaniem; nie zmieniaj metadanych opublikowanego 4.3.1.
+pobranie nowej wersji na HA 2024.1–2025.1 jeszcze pod kategorią Dashboard.
+Opublikowany tag 4.3.1 zachowuje własne minimum 2024.1 i pozostaje dostępnym
+publicznym powrotem; zachowanie albo wybór tej wersji i jej zasobu trzeba
+sprawdzić w HACS. Ten kompromis wymaga oceny ownera przed wydaniem; nie zmieniaj
+metadanych opublikowanego 4.3.1.
 
 Przed wydaniem sprawdź **dokładne wydanie stabilne**
 w odizolowanym HA/HACS: aktualizację istniejącego Dashboard przy starej kategorii,
@@ -181,10 +183,11 @@ renders before considering rollback complete.
 
 ### Migracja z Dashboard do Integration (PL)
 
-Publiczne wydanie Dashboard 4.3.1 deklaruje minimum Home Assistant 2024.1.
-Minimum przyszłej integracji **nie jest jeszcze ustalone**: wymaga sprawdzenia
-zgodności kodu i działania. Kandydat ma obecnie `homeassistant: 2024.7.0` w
-`hacs.json`; to ograniczenie dystrybucji, nie dowód zgodności. Poniższe kroki
+Publiczne wydanie Dashboard 4.3.1 deklaruje minimum Home Assistant 2024.1 i
+pozostaje dostępnym publicznym powrotem. Cel wydania nieopublikowanej Integracji
+wymaga Home Assistant 2025.2.0. Jej zgodność kodu i działania jest kwalifikowana
+w natywnej macierzy Core; `homeassistant: 2025.2.0` w `hacs.json` nadal jest tylko
+ograniczeniem dystrybucji, a nie samodzielnym dowodem zgodności. Poniższe kroki
 wykonaj **po** okresie przejściowym i udostępnieniu Integration w HACS; do tego
 czasu korzystaj z wydania Dashboard.
 
