@@ -2,5 +2,5 @@
   "name": "Device Health",
   "filename": "ha-device-health.js",
   "render_readme": true,
-  "homeassistant": "2024.7.0"
+  "homeassistant": "2025.2.0"
 }
