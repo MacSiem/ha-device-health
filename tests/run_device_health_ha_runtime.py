@@ -37,6 +37,8 @@ def main(argv: list[str]) -> int:
         command = [
             'docker', 'run', '--rm', '--network', 'none', '--cpus', '2',
             '--memory', '1g', '--memory-swap', '1g',
+            # Keep HA's generated directories removable by the runner.
+            '--user', f'{os.getuid()}:{os.getgid()}',
             '-v', f'{config}:/config',
             '-v', f'{root}/custom_components/ha_device_health:/source/integration:ro',
             '-v', f'{root}/tests/fixtures/device_health_fixture:/source/fixture:ro',
