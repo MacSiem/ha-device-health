@@ -4343,6 +4343,9 @@ class HADeviceHealth extends HTMLElement {
       const startIdx = (this._currentPage - 1) * this._pageSize;
       const endIdx = startIdx + this._pageSize;
       const paginatedDevices = filteredDevices.slice(startIdx, endIdx);
+      const sortAria = field => this._sortBy.replace(/-desc$/, '') === field
+        ? ` aria-sort="${this._sortBy.endsWith('-desc') ? 'descending' : 'ascending'}"`
+        : '';
 
       html += `
         <div class="tab-content active">
@@ -4372,16 +4375,16 @@ class HADeviceHealth extends HTMLElement {
           <div class="stats">
             <span>${this._t('totalDevices')}: <strong>${registryUnknown ? '—' : devices.length}</strong></span><span>${this._t('online')}: <strong>${registryUnknown ? '—' : online}</strong></span><span>${this._t('availability')}: <strong>${availability}</strong></span>${unlinkedEntities === null || this._areaFilter ? '' : `<span>${this._t('unlinkedEntities')}: <strong>${unlinkedEntities}</strong></span>`}
           </div>
-          ${this._groupByDomain ? `<div class="area-breakdown" aria-label="${this._lang==='pl'?'Podział według obszaru':'Area breakdown'}"><p>${this._lang==='pl'?'Według bieżącego przypisania urządzeń.':'Using current device assignments.'}</p>${[...new Set(filteredDevices.map(d=>this._deviceArea(d.id)))].map(area=>{const members=filteredDevices.filter(d=>this._deviceArea(d.id)===area);return `<div><strong>${_esc(this._areaName(area))}</strong>: ${members.length} · ${this._t('offline')}: ${members.filter(d=>d.status==='offline').length} · ${this._t('unknown')}: ${members.filter(d=>d.status==='unknown'||d.status==='unavailable').length}</div>`;}).join('')}</div>` : ''}
+          ${this._groupByDomain ? `<div class="area-breakdown" aria-label="${this._lang==='pl'?'Podział według obszaru':'Area breakdown'}"><p>${this._lang==='pl'?'Według bieżącego przypisania urządzeń.':'Using current device assignments.'}</p>${[...new Set(filteredDevices.map(d=>this._deviceArea(d.id)))].map(area=>{const members=filteredDevices.filter(d=>this._deviceArea(d.id)===area);return `<div><strong>${_esc(this._areaName(area))}</strong>: ${members.length} · ${this._t('offline')}: ${members.filter(d=>d.status==='offline').length} · ${this._t('unavailable')}: ${members.filter(d=>d.status==='unavailable').length} · ${this._t('unknown')}: ${members.filter(d=>d.status==='unknown').length}</div>`;}).join('')}</div>` : ''}
           <section class="snapshot-distribution" aria-label="${this._lang==='pl'?'Rozkład stanów':'Status distribution'}"><h4>${this._lang==='pl'?'Rozkład stanów':'Status distribution'}</h4>${['online','offline','unavailable','unknown'].map(status=>`<div><span>${_esc(this._t(status))}: ${registryUnknown?'—':devices.filter(d=>d.status===status).length}</span>${!registryUnknown && devices.length ? `<meter min="0" max="${devices.length}" value="${devices.filter(d=>d.status===status).length}"></meter>` : ''}</div>`).join('')}</section>
           <div class="table-wrapper">
           <table class="device-table" data-device-records>
             <thead>
               <tr>
-                <th data-sort="name" aria-sort="${this._sortBy === 'name-desc' ? 'descending' : 'ascending'}"><button type="button" class="device-sort-name">${this._t('name')}</button></th>
+                <th data-sort="name"${sortAria('name')}><button type="button" class="device-sort-name">${this._t('name')}</button></th>
                 <th>${this._t('type')}</th>
-                <th data-sort="status"><button type="button">${this._t('status')}</button></th>
-                <th data-sort="lastSeen"><button type="button">${this._t('lastSeen')}</button></th>
+                <th data-sort="status"${sortAria('status')}><button type="button">${this._t('status')}</button></th>
+                <th data-sort="lastSeen"${sortAria('lastSeen')}><button type="button">${this._t('lastSeen')}</button></th>
                 <th>${this._t('uptime')}</th>
               </tr>
             </thead>
