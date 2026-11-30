@@ -3708,6 +3708,10 @@ class HADeviceHealth extends HTMLElement {
       }
 
       .stats {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 12px;
+        align-items: baseline;
         padding: 10px 14px;
         background: var(--bg);
         border: 1px solid var(--dc);
@@ -4315,7 +4319,7 @@ class HADeviceHealth extends HTMLElement {
             </div>
           </div>
           <div class="stats">
-            <span>${this._t('totalDevices')}: <strong>${registryUnknown ? '—' : devices.length}</strong></span> <span>${this._t('online')}: <strong>${registryUnknown ? '—' : online}</strong></span> <span>${this._t('availability')}: <strong>${availability}</strong></span>${unlinkedEntities === null || this._areaFilter ? '' : `<span>${this._t('unlinkedEntities')}: <strong>${unlinkedEntities}</strong></span>`}
+            <span>${this._t('totalDevices')}: <strong>${registryUnknown ? '—' : devices.length}</strong></span><span>${this._t('online')}: <strong>${registryUnknown ? '—' : online}</strong></span><span>${this._t('availability')}: <strong>${availability}</strong></span>${unlinkedEntities === null || this._areaFilter ? '' : `<span>${this._t('unlinkedEntities')}: <strong>${unlinkedEntities}</strong></span>`}
           </div>
           ${this._groupByDomain ? `<div class="area-breakdown" aria-label="${this._lang==='pl'?'Podział według obszaru':'Area breakdown'}"><p>${this._lang==='pl'?'Według bieżącego przypisania urządzeń.':'Using current device assignments.'}</p>${[...new Set(filteredDevices.map(d=>this._deviceArea(d.id)))].map(area=>{const members=filteredDevices.filter(d=>this._deviceArea(d.id)===area);return `<div><strong>${_esc(this._areaName(area))}</strong>: ${members.length} · ${this._t('offline')}: ${members.filter(d=>d.status==='offline').length} · ${this._t('unknown')}: ${members.filter(d=>d.status==='unknown'||d.status==='unavailable').length}</div>`;}).join('')}</div>` : ''}
           <section class="snapshot-distribution" aria-label="${this._lang==='pl'?'Rozkład stanów':'Status distribution'}"><h4>${this._lang==='pl'?'Rozkład stanów':'Status distribution'}</h4>${['online','offline','unavailable','unknown'].map(status=>`<div><span>${_esc(this._t(status))}: ${registryUnknown?'—':devices.filter(d=>d.status===status).length}</span>${!registryUnknown && devices.length ? `<meter min="0" max="${devices.length}" value="${devices.filter(d=>d.status===status).length}"></meter>` : ''}</div>`).join('')}</section>
