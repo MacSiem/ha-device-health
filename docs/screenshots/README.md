@@ -37,6 +37,22 @@ signal without a fabricated zero. A normal reload loaded the exact candidate
 JS. The complete CURRENT snapshot was restored and independently verified;
 these targeted checks do not repeat the already qualified full UI matrix.
 
+## 5.3 candidate summary frames
+
+`device-summary-en-light.png` and `device-groups-pl-dark.png` are unedited
+native Home Assistant screenshots from the isolated targeted visual QA on
+1 December 2026. They use only the synthetic Device Health fixture. The source
+commit is `34444bc160fa663cfcef28fb34e13b99d66984ea`; both the root Dashboard
+asset and Integration asset had SHA-256
+`629c71c1ab23a267df0451ef295d52d13306854863718dc2d37ecb8970683312`.
+
+The English light image is a 1280 CSS-px Sections-12 view; the Polish dark
+image is a 390 CSS-px Panel view. Both targeted cases passed, preserved the
+fixture after the run, and the isolated container exited 0 without OOM. The
+frames cover summary counters, area grouping, sorting, focus/scroll retention
+and no host overflow. They are evidence for the candidate UI only, not for HACS
+availability or the 27 December release decision.
+
 
 ## Recorded history in 4.3.0
 

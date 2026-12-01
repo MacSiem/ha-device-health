@@ -59,6 +59,21 @@ the seven-day range. No older measurements have been invented to fill the chart.
 The earlier overview frames below were captured for 4.2.9; they illustrate the
 existing tabs and are not evidence of the new history features.
 
+### 5.3 candidate summary views / widoki podsumowania kandydata 5.3
+
+These unedited native Home Assistant frames are from the unreleased 5.3
+candidate, commit `34444bc160fa663cfcef28fb34e13b99d66984ea`. Both distribution
+paths contained the same card asset, SHA-256
+`629c71c1ab23a267df0451ef295d52d13306854863718dc2d37ecb8970683312`.
+They use only synthetic QA devices and demonstrate the separate unavailable and
+no-entity-state counts, area grouping, sorting, focus preservation and no host
+overflow. They are QA evidence, not an announcement that the Integration is
+available in HACS.
+
+| English, light, Sections 12 | Polish, dark, Panel at 390 px |
+|---|---|
+| ![Device summary in English light Sections 12](docs/screenshots/device-summary-en-light.png) | ![Device groups in Polish dark Panel](docs/screenshots/device-groups-pl-dark.png) |
+
 These are native Home Assistant screenshots with synthetic QA devices and
 reserved test addresses. They show the English light theme and Polish dark
 theme; the device table is filtered to the three QA devices.
@@ -100,6 +115,32 @@ obecną kartę Dashboard w HACS jak zwykle; karta i jej ustawienia pozostają. N
 usuwaj teraz karty ani nie instaluj integracji na potrzeby tej zmiany. Zachowaj
 kopię konfiguracji pulpitu. Termin i potwierdzoną instrukcję migracji podamy
 później, przed zmianą.
+
+### Optional global aggregates / Opcjonalne agregaty globalne
+
+After the Integration is available and configured, an administrator can enable
+**Publish global aggregates and Recorder statistics** in its options. It is
+off by default. Opting in publishes counts of offline devices and devices with
+low battery plus a problem binary sensor; users who can access those entities
+can see their totals. Disabling the option removes the live entities. Recorder
+history and statistics, if enabled in Home Assistant, follow its retention and
+exclusion settings. This option is part of the unreleased Integration candidate;
+it does not change the current public Dashboard 4.3.1 or its transition date.
+Candidate QA observed natural hourly statistics for both aggregate counts after
+a real hour boundary; this was not synthetic backfill and does not override
+your Recorder retention or exclusions.
+
+Po udostępnieniu i skonfigurowaniu Integration administrator może w opcjach
+włączyć **Publish global aggregates and Recorder statistics**. Ustawienie jest
+domyślnie wyłączone. Opt-in publikuje liczbę urządzeń offline, liczbę urządzeń
+z niską baterią i binarny sensor problemu; użytkownicy mający dostęp do tych
+encji widzą ich sumy. Wyłączenie usuwa bieżące encje. Historia i statystyki
+Recordera, jeśli są włączone w Home Assistant, podlegają jego retencji i
+wykluczeniom. Opcja należy do nieopublikowanego kandydata Integration i nie
+zmienia publicznego Dashboard 4.3.1 ani terminu przejścia.
+QA kandydata odczytało naturalne statystyki godzinowe obu liczników po
+rzeczywistej granicy godziny; nie był to syntetyczny backfill i nie zmienia to
+retencji ani wykluczeń własnego Recordera.
 
 **Once the transition ends and Integration is available:**
 
