@@ -1,4 +1,4 @@
-/* HA Tools split — ha-device-health v4.3.1 (2026-11-26) — single-tool standalone repo */
+/* HA Tools split — ha-device-health v4.3.2 — single-tool standalone repo */
 (function() {
 'use strict';
 
@@ -777,6 +777,11 @@ function _bindFamilyRecords(card, restoreFocus = null) {
   }
 }
 
+// Entity attributes read by the Devices, Batteries, Network and Alerts views.
+const _HASH_ATTRIBUTES = ['friendly_name', 'device_name', 'device_class', 'unit_of_measurement', 'source_type',
+  'tracking_type', 'connection_type', 'essid', 'ssid', 'wifi_name', 'ip', 'ip_address', 'local_ip', 'is_wired',
+  'rssi', 'signal_strength', 'last_triggered'];
+
 const _FAMILY_RECORD_CSS = `
 /* Container content width controls only presentation. Wide table cells stay intact. */
 .ht-device-layout {min-width:0;max-width:100%;}
@@ -800,7 +805,7 @@ const _FAMILY_CONTROL_CSS = `
 :host input:not([type=checkbox]):not([type=radio]),:host select,:host textarea {
   box-sizing:border-box;min-height:44px !important;min-width:44px !important;max-width:100%;flex-shrink:0;
 }
-:host button,:host summary,:host a[href] { white-space:normal !important;overflow-wrap:anywhere; }
+:host button,:host summary,:host a[href] { white-space:normal;overflow-wrap:break-word; }
 :host a[href] { display:inline-flex;align-items:center; }
 :host label:has(input[type=checkbox]) { min-height:44px !important;min-width:44px;display:flex;align-items:center;gap:8px;cursor:pointer; }
 :host input[type=checkbox] { width:18px !important;height:18px !important;min-width:18px !important;min-height:18px !important;flex:none; }
@@ -812,7 +817,8 @@ const _FAMILY_CONTROL_CSS = `
 .ht-tab-picker select { width:100%;font:inherit;color:var(--primary-text-color,inherit);background:var(--card-background-color,transparent);padding:8px;border:1px solid var(--divider-color,#aaa);border-radius:8px; }
 .ht-tab-picker[hidden],.tabs[hidden],.det-tabs[hidden] { display:none !important; }
 .tabs,.det-tabs { display:flex;box-sizing:border-box;flex-wrap:wrap !important;overflow:visible !important;min-width:0;max-width:100%; }
-:host .tabs button,:host .det-tabs button { min-height:44px !important;min-width:44px !important;white-space:normal !important;overflow-wrap:anywhere;flex:1 1 auto; }
+/* !important here only overrides the Bento tab rule's own !important nowrap/min-height. */
+:host .tabs button,:host .det-tabs button { min-height:44px !important;min-width:44px !important;white-space:normal !important;overflow-wrap:break-word;flex:1 1 auto; }
 .pagination { flex-wrap:wrap; gap:8px; min-width:0; }
 `;
 
@@ -908,8 +914,6 @@ class HADeviceHealth extends HTMLElement {
     this._renderScheduled = false;
     this._renderTimer = null;
     this._offlineTimer = null;
-    this._scrollFrame = null;
-    this._scrollTimer = null;
     this._firstRender = true;
     this._throttleMs = 5000;
     this._lastRenderTime = 0;
@@ -920,7 +924,6 @@ class HADeviceHealth extends HTMLElement {
     this._backgroundAutomationUserId = undefined;
     // DOM optimization
     this._domBuilt = false;
-    this._scrollPosition = 0;
     this._tabsScroll = 0;
   }
 
@@ -1164,6 +1167,7 @@ class HADeviceHealth extends HTMLElement {
   }
 
   setConfig(config) {
+    this._lovelaceConfigured = true;
     this._config = {
       ...HADeviceHealth.getStubConfig(),
       ...config,
@@ -1177,23 +1181,56 @@ class HADeviceHealth extends HTMLElement {
     if (this._hass) this._update();
   }
 
-  _computeStateHash() {
-    if (!this._hass?.states) return '';
-    // Every entity contributes its ID to the unlinked count. Registered states
-    // contribute the values consumed by device health, battery and network UI.
-    return JSON.stringify(Object.keys(this._hass.states).sort().map(entityId => {
-      const state = this._hass.states[entityId];
-      const relevant = this._entityRegistry.has(entityId) ||
-        this._isBatteryLevelEntity(entityId, state) || entityId.startsWith('device_tracker.') ||
-        entityId === 'automation.ha_device_health_battery_alert' ||
-        entityId === 'automation.ha_device_health_offline_alert';
-      return relevant ? [entityId, state.state, state.last_changed, state.last_updated, state.attributes] : [entityId];
-    }));
+  // A sidebar panel (panel_custom) never receives Lovelace setConfig.
+  _isPanelMode() {
+    return this._lovelaceConfigured !== true;
   }
 
-  set hass(hass) {
+  // Signature of what the card renders from hass.states. The relevant id list
+  // is cached and rebuilt only when the entity count or entity registry
+  // changes; each update then reads state, last_changed and the attributes
+  // the views actually display, instead of serializing every entity.
+  _computeStateHash() {
+    const states = this._hass?.states;
+    if (!states) return '';
+    const count = Object.keys(states).length;
+    if (!this._hashEntityIds || this._hashEntityCount !== count || this._hashRegistry !== this._entityRegistry ||
+      this._hashRegistrySize !== this._entityRegistry.size) {
+      this._hashEntityCount = count;
+      this._hashRegistry = this._entityRegistry;
+      this._hashRegistrySize = this._entityRegistry.size;
+      this._hashEntityIds = Object.keys(states).filter(entityId => this._isHashRelevant(entityId, states[entityId])).sort();
+    }
+    let hash = String(count);
+    for (const entityId of this._hashEntityIds) {
+      const state = states[entityId];
+      const attrs = state?.attributes || {};
+      hash += '\n' + entityId + '\t' + JSON.stringify([state?.state, state?.last_changed, ..._HASH_ATTRIBUTES.map(key => attrs[key])]);
+    }
+    return hash;
+  }
+
+  _isHashRelevant(entityId, state) {
+    if (this._entityRegistry.has(entityId) || entityId.startsWith('device_tracker.') ||
+      entityId === 'automation.ha_device_health_battery_alert' ||
+      entityId === 'automation.ha_device_health_offline_alert') return true;
+    // A battery sensor can start unavailable and become numeric later; keep
+    // candidates in the list so that transition is not missed.
+    const attrs = state?.attributes || {};
+    return attrs.device_class === 'battery' || entityId.includes('_battery') || entityId.includes('battery_level') ||
+      this._isBatteryLevelEntity(entityId, state);
+  }
+
+  // Theme luminance reads computed CSS. Only a new HA themes object or theme
+  // selection (or a first connection, see connectedCallback) can change it;
+  // ordinary state pushes reuse the same references and skip style reads.
+  _applyTheme(hass) {
+    this._themeApplied = this.isConnected;
+    this._themeRef = hass?.themes;
+    this._selectedThemeRef = hass?.selectedTheme;
     try {
-      var _bg = (getComputedStyle(this).getPropertyValue('--card-background-color') || getComputedStyle(this).getPropertyValue('--primary-background-color') || '').trim();
+      const style = this.isConnected ? getComputedStyle(this) : null;
+      var _bg = style ? (style.getPropertyValue('--card-background-color') || style.getPropertyValue('--primary-background-color') || '').trim() : '';
       var _d = false;
       if (_bg) {
         var _h, _r, _g, _b, _m;
@@ -1203,6 +1240,10 @@ class HADeviceHealth extends HTMLElement {
       } else if (hass && hass.themes) { _d = !!hass.themes.darkMode; }
       this.classList.toggle('bento-dark', _d);
     } catch (e) {}
+  }
+
+  set hass(hass) {
+    if (!this._themeApplied || this._themeRef !== hass?.themes || this._selectedThemeRef !== hass?.selectedTheme) this._applyTheme(hass);
     if (hass?.language) this._lang = hass.language.startsWith('pl') ? 'pl' : 'en';
     const registrySession = this._readSession(hass);
     const registrySessionChanged = this._registrySession && !this._sameReadSession(this._registrySession, registrySession);
@@ -1338,19 +1379,19 @@ class HADeviceHealth extends HTMLElement {
       this._registryStatus = 'ready';
       this._cachedStateHash = this._computeStateHash();
       this._generateAlerts();
-      this._render();
+      this._render(true);
     }).catch(() => {
       if (!current()) return;
       this._registryStatus = 'error';
       this._registryRetryAt = Date.now() + 30000;
-      this._render();
+      this._render(true);
     }).finally(() => {
       if (this._registryLoading !== pending) return;
       this._registryLoading = null;
       if (current() && this._registryDirty) this._loadRegistries(true);
     });
     this._registryLoading = pending;
-    if (explicitRetry) this._render();
+    if (explicitRetry) this._render(true);
     return pending;
   }
 
@@ -1962,7 +2003,7 @@ class HADeviceHealth extends HTMLElement {
     if (this.isConnected && Number.isFinite(nextOfflineDeadline)) {
       this._offlineTimer = setTimeout(() => {
         this._offlineTimer = null;
-        if (this.isConnected && this._hass) this._update();
+        if (this.isConnected && this._hass) { this._generateAlerts(); this._render(true); }
       }, Math.min(nextOfflineDeadline - now, 2147483647));
     }
 
@@ -2518,7 +2559,9 @@ class HADeviceHealth extends HTMLElement {
     }
   }
 
-  _render() {
+  // inPlace (background refresh): when only the active tab's content changed,
+  // replace just that region and skip the DOM write when nothing changed.
+  _render(inPlace = false) {
     if (!this._hass) return;
     const familyFocus = _rememberFamilyFocus(this);
     const recordFocus = _rememberFamilyRecords(this);
@@ -2541,11 +2584,7 @@ class HADeviceHealth extends HTMLElement {
     const searchSelection = focusedSearch
       ? [focusedSearch.selectionStart, focusedSearch.selectionEnd, focusedSearch.selectionDirection] : null;
     this._lastRenderTime = Date.now();
-    // Save scroll positions before rebuild
-    const oldList = this.shadowRoot.querySelector('[data-device-list]');
-    if (oldList) {
-      this._scrollPosition = oldList.scrollTop || 0;
-    }
+    // Save the tab bar offset before rebuild
     const oldTabs = this.shadowRoot.querySelector('.tabs');
     if (oldTabs) {
       this._tabsScroll = oldTabs.scrollLeft || 0;
@@ -2960,6 +2999,8 @@ class HADeviceHealth extends HTMLElement {
         margin-bottom: 8px;
         background: var(--bg);
         display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
         justify-content: space-between;
         align-items: center;
       }
@@ -2968,7 +3009,7 @@ class HADeviceHealth extends HTMLElement {
       .alert-warning { border-color: var(--wc); }
       .alert-info { border-color: var(--pc); }
 
-      .alert-text { flex: 1; }
+      .alert-text { flex: 1 1 12rem; min-width: 0; overflow-wrap: break-word; }
 
       .alert-type {
         font-weight: 600;
@@ -2985,6 +3026,7 @@ class HADeviceHealth extends HTMLElement {
 
       .alert-actions {
         display: flex;
+        flex: 0 0 auto;
         gap: 8px;
       }
 
@@ -3345,6 +3387,7 @@ class HADeviceHealth extends HTMLElement {
         
         </div>
     `;
+    const tabHead = html;
 
     if (this._registryStatus !== 'ready' && (registryUnknown || this._registryStatus === 'error')) {
       const messageKey = this._registryStatus === 'error' ? 'registryFailed'
@@ -3662,15 +3705,32 @@ class HADeviceHealth extends HTMLElement {
           )
           .join("")}
       </div>
-        </div>
       `;
     }
 
-    html += this._renderBackgroundAutomationDialog();
+    // Everything below the tab bar belongs to the active tab and is the only
+    // part a background refresh may replace. Alerts historically closed the
+    // card before the dialog; keep that structure.
+    const tabRegion = html.slice(tabHead.length);
+    const dialogHtml = this._renderBackgroundAutomationDialog();
+    if (inPlace && this._domBuilt && !oldDialog && !dialogHtml && tabHead === this._renderedTabHead) {
+      const region = this.shadowRoot.querySelector('.dh-tab-region');
+      if (region) {
+        if (tabRegion !== this._renderedTabRegion) {
+          this._patchTabRegion(region, tabRegion, recordFocus);
+          this._renderedTabRegion = tabRegion;
+        }
+        return;
+      }
+    }
+    html = tabHead + '<div class="dh-tab-region">' + tabRegion + '</div>' + (this._activeTab === 'alerts' ? '</div>' : '');
+    this._renderedTabHead = tabHead;
+    this._renderedTabRegion = tabRegion;
+    html += dialogHtml;
 
-    // Mark DOM as built after content is set
-    const restoreScroll = !this._domBuilt;
     this.shadowRoot.innerHTML = `<style>${HA_DEVICE_HEALTH_BENTO_CSS}${createUiV3({language:this._lang}).css}
+/* A background refresh must not replay the tab fade-in. */
+.dh-tab-region[data-refreshed] .tab-content.active { animation: none; }
 /* Recorder history owns one bounded projection; no external renderer. */
 .device-history { margin:20px 0 0; padding:18px; border:1px solid var(--divider-color,#ddd); border-radius:var(--bento-radius-sm,12px); background:var(--card-background-color,#fff); color:var(--primary-text-color,#222); min-width:0; }
 .device-history h3 { margin:0 0 8px; font-size:18px; }
@@ -3849,59 +3909,70 @@ ${_FAMILY_RECORD_CSS}
 
     _bindFamilyRecords(this, recordFocus);
 
-    // Restore scroll positions after DOM rebuild
-    this._scrollFrame = requestAnimationFrame(() => {
-      this._scrollFrame = null;
-      if (!this.isConnected) return;
-      const list = this.shadowRoot.querySelector('[data-device-list]');
-      if (list && this._scrollPosition) list.scrollTop = this._scrollPosition;
-      const tabs = this.shadowRoot.querySelector('.tabs');
-      if (tabs && this._tabsScroll) tabs.scrollLeft = this._tabsScroll;
-    });
-
-    // Mark DOM as built and restore scroll position
+    // Restore the tab bar offset synchronously so no frame paints at 0.
+    const tabs = this.shadowRoot.querySelector('.tabs');
+    if (tabs && this._tabsScroll) tabs.scrollLeft = this._tabsScroll;
     this._domBuilt = true;
-    if (restoreScroll && this._scrollPosition > 0) {
-      const list = this.shadowRoot.querySelector('[data-device-list]');
-      if (list) {
-        this._scrollTimer = setTimeout(() => {
-          this._scrollTimer = null;
-          if (this.isConnected) list.scrollTop = this._scrollPosition;
-        }, 0);
-      }
-    }
   }
 
   _updateContent() {
-    // Incremental update: refresh data without rebuilding entire DOM
-    // This preserves scroll position and tab state
-    if (!this._hass || !this._domBuilt) return;
-    this._lastRenderTime = Date.now();
+    // Background refresh: patch only the active tab region (see _render).
+    if (!this._hass) return;
+    this._render(this._domBuilt);
+  }
 
-    // Update alert count if visible
-    const alertCount = this.shadowRoot.querySelector('[data-alert-count]');
-    if (alertCount) {
-      alertCount.textContent = this._alerts.length;
+  // Replace the active tab region while carrying over, synchronously and
+  // before the next paint, what the user holds there: scroll offsets of the
+  // page and inner scrollers, focus and selection, unsaved control values and
+  // open disclosures. Elements are matched by tag, id, classes and data-*.
+  _patchTabRegion(region, markup, recordFocus) {
+    const root = this.shadowRoot;
+    const keyOf = node => [node.localName, node.id, ...[...node.classList].filter(name => name !== 'active').sort(),
+      ...[...node.attributes].filter(attr => attr.name.startsWith('data-') && attr.name !== 'data-record-state')
+        .map(attr => attr.name + '=' + attr.value)].join(' ');
+    const locate = node => {
+      const key = keyOf(node);
+      return { tag: node.localName, key, index: [...region.querySelectorAll(node.localName)].filter(item => keyOf(item) === key).indexOf(node) };
+    };
+    const find = spot => [...region.querySelectorAll(spot.tag)].filter(item => keyOf(item) === spot.key)[spot.index] || null;
+    const outer = [];
+    for (let node = this; node; node = node.assignedSlot || node.parentNode || node.host) {
+      if (node.nodeType === 1 && (node.scrollTop || node.scrollLeft)) outer.push([node, node.scrollTop, node.scrollLeft]);
     }
+    const page = this.ownerDocument.scrollingElement;
+    if (page && !outer.some(([node]) => node === page)) outer.push([page, page.scrollTop, page.scrollLeft]);
+    const scrolled = [...region.querySelectorAll('*')].filter(node => node.scrollTop || node.scrollLeft)
+      .map(node => [locate(node), node.scrollTop, node.scrollLeft]);
+    const drafts = [...region.querySelectorAll('input,textarea,select')].filter(node => node.localName === 'select'
+      ? [...node.options].some(option => option.selected !== option.defaultSelected)
+      : !['checkbox', 'radio'].includes(node.type) && node.value !== node.defaultValue).map(node => [locate(node), node.value]);
+    const disclosures = [...region.querySelectorAll('details')].map(node => [locate(node), node.open]);
+    const active = region.contains(root.activeElement) ? root.activeElement : null;
+    const focus = active ? locate(active) : null;
+    let selection = null;
+    try { if (active && typeof active.selectionStart === 'number') selection = [active.selectionStart, active.selectionEnd, active.selectionDirection]; } catch (_) {}
 
-    // Update device count if visible
-    const deviceCount = this.shadowRoot.querySelector('[data-device-count]');
-    if (deviceCount) {
-      deviceCount.textContent = this._getDevices().length;
+    region.setAttribute('data-refreshed', '');
+    region.innerHTML = markup;
+    this._attachEventListeners();
+    this._attachHistoryEvents();
+    this._drawSignalChart();
+    _bindFamilyRecords(this, recordFocus);
+
+    for (const [spot, value] of drafts) { const node = find(spot); if (node) node.value = value; }
+    for (const [spot, open] of disclosures) { const node = find(spot); if (node && node.open !== open) node.open = open; }
+    if (focus && !region.contains(root.activeElement)) {
+      const node = find(focus);
+      if (node && !node.disabled) {
+        node.focus({ preventScroll: true });
+        try { if (selection && typeof node.setSelectionRange === 'function') node.setSelectionRange(...selection); } catch (_) {}
+      }
     }
-
-    // For now, if active tab content changes significantly, re-render
-    // This is a safe fallback - in production, you'd implement per-tab update methods
-    const tabContent = this.shadowRoot.querySelector('[data-tab-content]');
-    if (tabContent && this._activeTab === 'devices') {
-      // Light update: just refresh the device list without full re-render
-      // TODO: implement incremental device list updates
-      return;
+    for (const [spot, top, left] of scrolled) { const node = find(spot); if (node) { node.scrollTop = top; node.scrollLeft = left; } }
+    for (const [node, top, left] of outer) {
+      if (node.scrollTop !== top) node.scrollTop = top;
+      if (node.scrollLeft !== left) node.scrollLeft = left;
     }
-
-    // If updates are significant, fall back to full render to avoid bugs
-    // But with throttling in place, this won't happen often
-    this._render();
   }
 
   _attachEventListeners() {
@@ -3925,12 +3996,20 @@ ${_FAMILY_RECORD_CSS}
     });
     const registryRetry = this.shadowRoot.querySelector('.registry-retry');
     if (registryRetry) registryRetry.addEventListener('click', () => this._loadRegistries(true));
+    // The tab bar survives in-place refreshes; bind each button only once.
+    this._boundTabButtons ||= new WeakSet();
     const tabs = this.shadowRoot.querySelectorAll(".tab-btn");
     tabs.forEach((tab) => {
+      if (this._boundTabButtons.has(tab)) return;
+      this._boundTabButtons.add(tab);
       tab.addEventListener("click", (e) => {
         this._activeTab = e.target.dataset.tab;
         try { localStorage.setItem('ha-tools-device-health-settings', JSON.stringify({ _activeTab: this._activeTab })); } catch(e) { console.debug('[ha-device-health] caught:', e); }
-        history.replaceState(null, '', location.pathname + '#' + this._toolId + '/' + this._activeTab);
+        // Only a sidebar panel owns the URL. A dashboard card must not rewrite
+        // it (other cards may share the view); the query string is kept.
+        if (this._isPanelMode()) {
+          try { history.replaceState(history.state, '', location.pathname + location.search + '#' + this._toolId + '/' + this._activeTab); } catch (_) {}
+        }
         this._render();
       });
     });
@@ -4182,6 +4261,7 @@ ${_FAMILY_RECORD_CSS}
   }
 
   connectedCallback() {
+    if (this._hass) this._applyTheme(this._hass);
     this._bindHistoryLifecycle();
     _bindFamilyNavigation(this);
     _bindFamilyRecords(this);
@@ -4216,11 +4296,7 @@ ${_FAMILY_RECORD_CSS}
     this._registryLoading = null;
     this._registryLoadedAt = 0;
     if (this._renderTimer) clearTimeout(this._renderTimer);
-    if (this._scrollTimer) clearTimeout(this._scrollTimer);
-    if (this._scrollFrame) cancelAnimationFrame(this._scrollFrame);
     this._renderTimer = null;
-    this._scrollTimer = null;
-    this._scrollFrame = null;
     this._renderScheduled = false;
   }
 
@@ -4313,4 +4389,4 @@ if (!customElements.get('ha-device-health-editor')) { customElements.define('ha-
 })();
 
 window.customCards = window.customCards || [];
-window.customCards.push({ type: 'ha-device-health', name: 'Device Health', description: 'Monitor device health, battery levels and connectivity', preview: false });
+if (!window.customCards.some(c => c && c.type === 'ha-device-health')) window.customCards.push({ type: 'ha-device-health', name: 'Device Health', description: 'Monitor device health, battery levels and connectivity', preview: false });
