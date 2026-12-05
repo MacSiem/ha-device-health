@@ -185,6 +185,8 @@ these entities sees totals for all devices, including devices they cannot open
 themselves. Recorder keeps their history and statistics under its own retention
 and exclusion settings; turning the option off removes the live entities but not
 recorded history.
+Their entity IDs are the same in every language: `sensor.device_health_offline`,
+`sensor.device_health_low_battery` and `binary_sensor.device_health_problem`.
 
 ### Who can use which feature
 

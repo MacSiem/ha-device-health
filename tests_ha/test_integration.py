@@ -68,6 +68,7 @@ async def test_opted_in_aggregates_have_translations_and_a_service_device(hass):
     device = dr.async_get(hass).async_get(device_ids.pop())
     assert device.name == "Device Health"
     assert device.entry_type is dr.DeviceEntryType.SERVICE
+    assert device.sw_version == "5.3.0"
     for language in ("en", "pl"):
         strings = json.loads((COMPONENT / "translations" / f"{language}.json").read_text(encoding="utf-8"))
         for item in entities:
@@ -141,7 +142,7 @@ async def test_unrelated_state_changes_do_not_recompute_aggregates(hass):
         hass.states.async_set("sensor.remote_battery", "10", {"unit_of_measurement": "%", "device_class": "battery"})
         await hass.async_block_till_done()
         assert calls
-    assert hass.states.get("sensor.device_health_devices_with_low_battery").state == "1"
+    assert hass.states.get("sensor.device_health_low_battery").state == "1"
     assert entry.state is ConfigEntryState.LOADED
 
 
@@ -162,3 +163,16 @@ async def test_household_user_gets_no_admin_data(hass, hass_ws_client, hass_read
     await admin.send_json_auto_id({"type": f"{DOMAIN}/access"})
     access = await admin.receive_json()
     assert access["success"] and access["result"]["entry_id"] == entry.entry_id
+
+
+async def test_aggregate_entity_ids_do_not_depend_on_language(hass):
+    hass.config.language = "pl"
+    entry = await _setup(hass, aggregates=True)
+    entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    assert sorted(item.entity_id for item in entities) == [
+        "binary_sensor.device_health_problem",
+        "sensor.device_health_low_battery",
+        "sensor.device_health_offline",
+    ]
+    for entity_id in ("sensor.device_health_low_battery", "sensor.device_health_offline"):
+        assert "unit_of_measurement" not in hass.states.get(entity_id).attributes

@@ -16,7 +16,9 @@ card. This release requires Home Assistant 2025.2 or later.
   history and automation actions to the household, administrators or selected
   users. The limits apply inside Home Assistant's own permissions.
 - Optional entities for automations: **Offline devices**, **Devices with low
-  battery** and **Problem**. They are off by default because anyone who can see
+  battery** and **Problem** (`sensor.device_health_offline`,
+  `sensor.device_health_low_battery`, `binary_sensor.device_health_problem` in
+  every language). They are off by default because anyone who can see
   them sees totals for all devices. An administrator can turn them on in the
   integration options; Recorder keeps their history under its own settings.
 - Removing the integration deletes only the dashboard resource it created and
