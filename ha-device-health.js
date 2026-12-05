@@ -1,4 +1,4 @@
-/* HA Tools split — ha-device-health v4.3.2 — single-tool standalone repo */
+/* HA Tools split — ha-device-health v4.3.2 (2026-12-05) — single-tool standalone repo */
 (function() {
 'use strict';
 
