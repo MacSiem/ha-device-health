@@ -546,7 +546,7 @@ function _renderLocalSupport(t) { return ''
   + '<div class="donate-section" data-source="own-card" style="margin:8px 0 0;padding:4px 0;background:none;border:0;box-shadow:none;min-height:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex-direction:row;justify-content:flex-start;text-align:left;">'
   + '  <a href="https://buymeacoffee.com/macsiem" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--secondary-text-color,#64748b);font-weight:400;text-decoration:underline;">' + _esc(t('optionalSupport')) + '</a><button type="button" class="support-dismiss" aria-label="' + _esc(t('dismissSupport')) + '" style="margin-left:auto;padding:2px 6px;min-height:0;line-height:1;border:0;background:none;color:var(--secondary-text-color,#64748b);cursor:pointer">×</button>'
   + '</div>'; }
-const _MIGRATION_NOTICE_KEY = 'ha-device-health-migration-notice-v1-dismissed';
+const _MIGRATION_NOTICE_KEY = 'ha-device-health-migration-notice-v2-dismissed';
 function _migrationNoticeDismissed() { try { return localStorage.getItem(_MIGRATION_NOTICE_KEY) === '1'; } catch (_) { return false; } }
 const _LOCAL_SUPPORT_KEY = 'ha-device-health-support-dismissed';
 function _localSupportDismissed() { try { return localStorage.getItem(_LOCAL_SUPPORT_KEY) === '1'; } catch (_) { return false; } }
@@ -1554,8 +1554,8 @@ class HADeviceHealth extends HTMLElement {
         introStep2: "Use the Batteries and Network tabs to review battery levels and signal readings.",
         introStep3: "Read each device’s model and last state change in the Devices table.",
         dismissIntro: "Dismiss",
-        migrationNotice: "After a transition period, the current Device Health Dashboard listing will be removed from the catalog. Its successor will be an Integration. Update this Dashboard card in HACS as usual; the card and its settings remain. The date and migration instructions will be announced later.",
-        migrationMore: "More information",
+        migrationNotice: "Device Health is now also available as an Integration that includes this card. This card and its settings keep working. The Dashboard listing will be retired later; moving to the Integration keeps your existing cards.",
+        migrationMore: "How to move",
         migrationDismiss: "Dismiss migration notice",
         optionalSupport: "Optional support for HA Tools",
         dismissSupport: "Dismiss support link",
@@ -1668,8 +1668,8 @@ class HADeviceHealth extends HTMLElement {
         introStep2: "W zakładkach Baterie i Sieć sprawdzaj poziomy baterii oraz odczyty sygnału.",
         introStep3: "W tabeli Urządzenia odczytuj model i ostatnią zmianę stanu każdego urządzenia.",
         dismissIntro: "Zamknij instrukcję",
-        migrationNotice: "Po okresie przejściowym obecny wpis Device Health Dashboard zostanie wycofany z katalogu. Jego następcą będzie Integration. Aktualizuj tę kartę Dashboard w HACS jak zwykle; karta i jej ustawienia pozostają. Termin i instrukcję migracji podamy później.",
-        migrationMore: "Więcej informacji",
+        migrationNotice: "Device Health jest teraz dostępny także jako integracja, która zawiera tę kartę. Ta karta i jej ustawienia działają dalej. Wpis Dashboard zostanie później wycofany; przejście na integrację zachowuje istniejące karty.",
+        migrationMore: "Jak przejść",
         migrationDismiss: "Ukryj informację o migracji",
         optionalSupport: "Dobrowolne wsparcie HA Tools",
         dismissSupport: "Ukryj link wsparcia",
@@ -4843,7 +4843,7 @@ ${_FAMILY_RECORD_CSS}
   [data-device-dashboard-footer] label,[data-device-dashboard-footer] select,[data-device-dashboard-footer] button{min-width:0;max-width:100%}
 }
 .coverage-timeline{height:20px;position:relative;background:repeating-linear-gradient(135deg,transparent,transparent 4px,var(--divider-color) 4px,var(--divider-color) 5px);margin:12px 0}.coverage-interval{position:absolute;height:100%;background:var(--success-color,#2e7d32)}.coverage-interval.off{background:var(--error-color,#b91c1c);height:50%;bottom:0}.device-area{display:block;color:var(--secondary-text-color);font-size:12px}.area-breakdown{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.area-breakdown>div{border:1px solid var(--divider-color);border-radius:8px;padding:8px}.area-control{display:flex;align-items:center;gap:8px;margin:12px}.simple-close{margin-inline-start:12px;min-height:44px} :host{color-scheme:light} :host(.bento-dark){color-scheme:dark} @media(max-width:500px){.intro-steps{display:none}} input,select,textarea{accent-color:var(--primary-color);background-color:var(--card-background-color);color:var(--primary-text-color)}
-</style>${this._config.show_help === false ? '' : _renderLocalIntro(key => this._t(key))}${this._hass.user?.is_admin === true && !this._migrationNoticeDismissed && !_migrationNoticeDismissed() ? `<div class="migration-notice" role="status" style="padding:12px 16px;margin:8px;border-radius:8px;background:var(--secondary-background-color,#eee);color:var(--primary-text-color,#222)"><span>${_esc(this._t('migrationNotice'))}</span> <a href="https://github.com/MacSiem/ha-device-health#installation" target="_blank" rel="noopener noreferrer">${_esc(this._t('migrationMore'))}</a> <button type="button" class="migration-dismiss" aria-label="${_esc(this._t('migrationDismiss'))}" style="min-width:44px;min-height:44px;border:0;background:transparent;color:inherit;cursor:pointer">×</button></div>` : ''}${html}${this._hass?.user?.is_admin && this._config?.show_support !== false && !_localSupportDismissed() ? _renderLocalSupport(key => this._t(key)) : ''}`
+</style>${this._config.show_help === false ? '' : _renderLocalIntro(key => this._t(key))}${this._hass.user?.is_admin === true && !(this._hass.config?.components || []).includes('ha_device_health') && !this._migrationNoticeDismissed && !_migrationNoticeDismissed() ? `<div class="migration-notice" role="status" style="padding:12px 16px;margin:8px;border-radius:8px;background:var(--secondary-background-color,#eee);color:var(--primary-text-color,#222)"><span>${_esc(this._t('migrationNotice'))}</span> <a href="https://github.com/MacSiem/ha-device-health#moving-from-the-dashboard-card-to-the-integration" target="_blank" rel="noopener noreferrer">${_esc(this._t('migrationMore'))}</a> <button type="button" class="migration-dismiss" aria-label="${_esc(this._t('migrationDismiss'))}" style="min-width:44px;min-height:44px;border:0;background:transparent;color:inherit;cursor:pointer">×</button></div>` : ''}${html}${this._hass?.user?.is_admin && this._config?.show_support !== false && !_localSupportDismissed() ? _renderLocalSupport(key => this._t(key)) : ''}`
     this.shadowRoot.querySelector('.migration-dismiss')?.addEventListener('click', () => {
       this._migrationNoticeDismissed = true;
       try { localStorage.setItem(_MIGRATION_NOTICE_KEY, '1'); } catch (_) {}
