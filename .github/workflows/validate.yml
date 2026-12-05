@@ -54,7 +54,19 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install Home Assistant test harness
-        run: python -m pip install pytest-homeassistant-custom-component==0.13.316
+        run: |
+          python -m pip install pytest-homeassistant-custom-component==0.13.316
+          # Requirements of the core integrations this integration depends on
+          # (frontend serves the card; the harness does not install them).
+          pip install $(python - <<'PY'
+          import json, os, homeassistant
+          base = os.path.join(os.path.dirname(homeassistant.__file__), "components")
+          reqs = set()
+          for name in ("frontend", "http", "lovelace", "panel_custom", "websocket_api"):
+              reqs.update(json.load(open(os.path.join(base, name, "manifest.json"))).get("requirements", []))
+          print(" ".join(sorted(reqs)))
+          PY
+          )
       - name: Integration tests
         run: python -m pytest tests_ha -q
       - name: Aggregate model tests
