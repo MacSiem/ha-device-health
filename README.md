@@ -11,7 +11,8 @@ joins Home Assistant's device and entity registries automatically.
 ## How it works
 
 **Short version: it works automatically.** The card reads device and entity
-registries through your Home Assistant connection — no extra integration or YAML:
+registries through your Home Assistant connection — no YAML is needed, with or
+without the optional integration:
 
 1. **Batteries.** An entity counts as a battery *level* only when it has
    a `%` unit together with `device_class: battery` (or a battery name when
@@ -64,16 +65,12 @@ the seven-day range. No older measurements have been invented to fill the chart.
 The earlier overview frames below were captured for 4.2.9; they illustrate the
 existing tabs and are not evidence of the new history features.
 
-### 5.3 candidate summary views / widoki podsumowania kandydata 5.3
+### Device summary in 5.3
 
-These unedited native Home Assistant frames are from the unreleased 5.3
-candidate, commit `34444bc160fa663cfcef28fb34e13b99d66984ea`. Both distribution
-paths contained the same card asset, SHA-256
-`629c71c1ab23a267df0451ef295d52d13306854863718dc2d37ecb8970683312`.
-They use only synthetic QA devices and demonstrate the separate unavailable and
-no-entity-state counts, area grouping, sorting, focus preservation and no host
-overflow. They are QA evidence, not an announcement that the Integration is
-available in HACS.
+These native Home Assistant frames were captured from a 5.3 pre-release build
+with synthetic QA devices. They show the separate unavailable and
+no-entity-state counts, area grouping and sorting. See
+[the provenance](docs/screenshots/README.md) for the exact build.
 
 | English, light, Sections 12 | Polish, dark, Panel at 390 px |
 |---|---|
@@ -97,170 +94,104 @@ RSSI readings. Invalid signal entities are skipped in favor of valid sibling
 readings, then numeric `rssi` or `signal_strength` attributes. Missing readings
 remain unknown and do not become a zero signal value.
 
-## Installation / Instalacja
+## Installation
 
-The public Dashboard 4.3.1 declares Home Assistant 2024.1 as its minimum and
-remains the available public rollback. The unpublished Integration release target
-requires Home Assistant 2025.2.0. Its source compatibility and runtime are
-qualified in the native Core matrix; the `homeassistant: 2025.2.0` value in
-`hacs.json` is still a distribution gate, not proof of compatibility by itself.
-Integration installation applies **after** the announced Dashboard transition
-period and availability in HACS; until then keep using the Dashboard release.
+Device Health 5.3 requires Home Assistant 2025.2 or later. Version 4.3.2
+remains the release for Home Assistant 2024.1–2025.1.
 
-**Planned transition:** After a transition period, the current Device Health
-Dashboard listing will be removed from the catalog. Its successor will be an
-Integration. For now, update the existing Dashboard card in HACS as usual; the
-card and its settings remain. Do not remove the card or install an integration
-for this transition now. Keep a backup of your dashboard configuration. The date
-and confirmed migration instructions will be announced later, before the change.
+The same card is delivered in two ways:
 
-**Planowana zmiana:** Po okresie przejściowym obecny wpis Device Health Dashboard
-zostanie wycofany z katalogu. Jego następcą będzie Integration. Na razie aktualizuj
-obecną kartę Dashboard w HACS jak zwykle; karta i jej ustawienia pozostają. Nie
-usuwaj teraz karty ani nie instaluj integracji na potrzeby tej zmiany. Zachowaj
-kopię konfiguracji pulpitu. Termin i potwierdzoną instrukcję migracji podamy
-później, przed zmianą.
+- **Integration (recommended).** The integration serves the card itself, adds
+  its dashboard resource for you and adds per-feature access settings and
+  optional entities for automations.
+- **Dashboard card.** The card on its own, as in 4.3.x. Update it in HACS as
+  usual; nothing else changes.
 
-### Optional global aggregates / Opcjonalne agregaty globalne
+### Install the Integration
 
-After the Integration is available and configured, an administrator can enable
-**Publish global aggregates and Recorder statistics** in its options. It is
-off by default. Opting in publishes counts of offline devices and devices with
-low battery plus a problem binary sensor; users who can access those entities
-can see their totals. Disabling the option removes the live entities. Recorder
-history and statistics, if enabled in Home Assistant, follow its retention and
-exclusion settings. This option is part of the unreleased Integration candidate;
-it does not change the current public Dashboard 4.3.1 or its transition date.
-Candidate QA observed natural hourly statistics for both aggregate counts after
-a real hour boundary; this was not synthetic backfill and does not override
-your Recorder retention or exclusions.
+1. In HACS, download **Device Health** with the type **Integration**, then
+   restart Home Assistant.
+2. Go to Settings → Devices & services → Add integration and choose
+   **Device Health**. Setup asks no questions.
+3. Refresh the browser and add `custom:ha-device-health` to a dashboard,
+   including a Sections view.
 
-Po udostępnieniu i skonfigurowaniu Integration administrator może w opcjach
-włączyć **Publish global aggregates and Recorder statistics**. Ustawienie jest
-domyślnie wyłączone. Opt-in publikuje liczbę urządzeń offline, liczbę urządzeń
-z niską baterią i binarny sensor problemu; użytkownicy mający dostęp do tych
-encji widzą ich sumy. Wyłączenie usuwa bieżące encje. Historia i statystyki
-Recordera, jeśli są włączone w Home Assistant, podlegają jego retencji i
-wykluczeniom. Opcja należy do nieopublikowanego kandydata Integration i nie
-zmienia publicznego Dashboard 4.3.1 ani terminu przejścia.
-QA kandydata odczytało naturalne statystyki godzinowe obu liczników po
-rzeczywistej granicy godziny; nie był to syntetyczny backfill i nie zmienia to
-retencji ani wykluczeń własnego Recordera.
+On storage-mode dashboards the integration adds the resource
+`/ha_device_health/ha-device-health.js?v=5.3.0` once. If your resources are
+managed in YAML, add that URL with `type: module` to `lovelace.resources`
+yourself, restart Home Assistant and refresh the browser. Never load two Device
+Health resources at the same time.
 
-**Once the transition ends and Integration is available:**
+### Moving from the Dashboard card to the Integration
 
-1. Install **Device Health** from HACS **Integration**, restart Home Assistant,
-   then add **Device Health** under Settings → Devices & services.
-2. For a new installation, the integration registers its module in storage-mode
-   dashboard resources. Refresh the browser and add `custom:ha-device-health`.
-   If resources are managed in YAML, add the module shown below yourself and
-   restart HA. Do not add a second Device Health module.
-
-### Release transition / Okres przejścia wydania
-
-The Integration release must be available before the HACS category change is
-submitted. During catalog propagation, the Dashboard entry can still point to
-that Integration release. This package retains the root `ha-device-health.js`
-and the existing Dashboard resource path for compatibility; their presence
-alone does not prove that HACS will install or update both categories correctly.
-The candidate’s shared `hacs.json` minimum of 2025.2 can prevent the new
-release from being offered or downloaded on HA 2024.1–2025.1 even while the
-catalog still calls it Dashboard. The published 4.3.1 tag retains its own 2024.1
-minimum and remains the available public rollback; retaining or selecting that
-version and its existing resource must be verified in HACS, not assumed. This
-compatibility tradeoff requires owner review before release; do not change the
-published 4.3.1 metadata.
-
-Before release, test the **exact stable release** in an isolated HA/HACS setup:
-update an existing Dashboard installation while the catalog still says Dashboard,
-verify its resource URL, card, configuration and rollback, then test a fresh and
-migrated Integration installation after the category changes. Block the category
-change and release progression if either path fails; resolve HACS packaging or
-catalog behavior and repeat both tests before proceeding.
-
-Wydanie Integration musi być dostępne przed zgłoszeniem zmiany kategorii HACS.
-Podczas propagacji katalog może nadal wskazywać Dashboard, ale pobierać najnowsze
-wydanie Integration. Pakiet zachowuje główny `ha-device-health.js` i dotychczasową
-ścieżkę zasobu Dashboard; sama ich obecność nie dowodzi poprawnej instalacji i
-aktualizacji w obu kategoriach. Wspólne minimum kandydata 2025.2 w `hacs.json`
-może zablokować oferowanie lub
-pobranie nowej wersji na HA 2024.1–2025.1 jeszcze pod kategorią Dashboard.
-Opublikowany tag 4.3.1 zachowuje własne minimum 2024.1 i pozostaje dostępnym
-publicznym powrotem; zachowanie albo wybór tej wersji i jej zasobu trzeba
-sprawdzić w HACS. Ten kompromis wymaga oceny ownera przed wydaniem; nie zmieniaj
-metadanych opublikowanego 4.3.1.
-
-Przed wydaniem sprawdź **dokładne wydanie stabilne**
-w odizolowanym HA/HACS: aktualizację istniejącego Dashboard przy starej kategorii,
-jego URL zasobu, działanie i konfigurację karty oraz powrót; następnie świeżą
-instalację i migrację Integration po zmianie kategorii. W razie błędu zablokuj
-zmianę kategorii i dalsze wydanie, wyjaśnij obsługę pakietu lub katalogu HACS i
-powtórz oba testy.
-
-### Moving from Dashboard to Integration
+You do not get a second copy of the card. While the old Dashboard resource is
+still present, the integration leaves it in place, does not add its own and
+shows a repair instead. Your dashboard cards and their settings are not edited
+at any step.
 
 1. Back up Home Assistant and your dashboard configuration. Install and set up
-   the Integration as above. An existing Dashboard resource stays untouched, so
-   the old card may still be displayed until the next steps are complete.
+   the Integration as above. The existing card keeps working from the old
+   resource.
 2. Open Settings → System → Repairs and select **Migrate the Device Health
-   dashboard resource**. Remove the old Device Health **Dashboard** installation
-   in HACS, then check Settings → Dashboards → Resources. If the old Device
-   Health resource remains, remove that resource only. Leave all other resources
-   and existing dashboard cards alone. The card may temporarily stop rendering.
-3. Submit the repair. It checks that old copies are gone and registers the
-   Integration module. If the check fails, remove the indicated old resource and
-   submit again. Refresh the browser and check the existing card and its settings.
-   Do not add the new module before removing the old one: loading both defines
-   the same custom element twice.
+   dashboard resource**. Remove the Device Health **Dashboard** installation in
+   HACS, then check Settings → Dashboards → Resources. If an old Device Health
+   resource remains, remove that one entry only. Leave all other resources and
+   your cards alone. The card may stop rendering until the next step.
+3. Submit the repair. It checks that no old copy remains and registers the
+   integration's resource. If an old copy is still found, remove it and submit
+   again. Refresh the browser and check your cards.
 
-If Repairs is unavailable, use the Resources screen to remove the old resource
-and add exactly this URL as a **JavaScript module**, then refresh the browser:
-`/ha_device_health/ha-device-health.js?v=5.3.0`. For YAML-managed resources,
-replace the old Device Health entry in `lovelace.resources` with that URL and
-`type: module`, restart HA and refresh the browser. Preserve all other entries.
-If a manual or unknown Device Health module remains, the integration will not
-replace it; decide which one you own and remove it yourself before retrying.
+If Repairs is unavailable, remove the old resource on the Resources screen and
+add exactly `/ha_device_health/ha-device-health.js?v=5.3.0` as a **JavaScript
+module**, then refresh the browser. For YAML-managed resources, replace the old
+Device Health entry in `lovelace.resources` with that URL and `type: module`,
+restart Home Assistant and refresh the browser. Keep all other entries. The
+integration never replaces or deletes a resource it did not create.
 
-For rollback, remove the Integration and its Device Health resource (including
-any manually added URL), restore the previous Dashboard release in HACS and its
-resource, and refresh. Restore the dashboard from backup only if needed; the
-migration itself does not edit dashboard configurations. Confirm the old card
-renders before considering rollback complete.
+To go back, remove the Integration (this deletes only the resource it created),
+reinstall the Dashboard card in HACS and refresh the browser.
 
-### Migracja z Dashboard do Integration (PL)
+### Przejście z karty Dashboard na integrację (PL)
 
-Publiczne wydanie Dashboard 4.3.1 deklaruje minimum Home Assistant 2024.1 i
-pozostaje dostępnym publicznym powrotem. Cel wydania nieopublikowanej Integracji
-wymaga Home Assistant 2025.2.0. Jej zgodność kodu i działania jest kwalifikowana
-w natywnej macierzy Core; `homeassistant: 2025.2.0` w `hacs.json` nadal jest tylko
-ograniczeniem dystrybucji, a nie samodzielnym dowodem zgodności. Poniższe kroki
-wykonaj **po** okresie przejściowym i udostępnieniu Integration w HACS; do tego
-czasu korzystaj z wydania Dashboard.
+Device Health 5.3 wymaga Home Assistant 2025.2 lub nowszego; dla HA 2024.1–2025.1
+pozostaje wersja 4.3.2. Integracja nie dodaje drugiej kopii karty: dopóki istnieje
+stary zasób Dashboard, zostawia go, nie dodaje własnego i pokazuje naprawę.
+Karty i ich ustawienia nie są edytowane.
 
-1. Zrób kopię HA i konfiguracji dashboardów. Zainstaluj **Device Health** jako
-   **Integration** w HACS, uruchom ponownie HA i dodaj integrację w Ustawienia →
-   Urządzenia i usługi. Stary zasób Dashboard pozostanie bez zmian.
+1. Zrób kopię HA i konfiguracji dashboardów. Pobierz w HACS **Device Health**
+   typu **Integration**, uruchom ponownie HA i dodaj integrację w Ustawienia →
+   Urządzenia i usługi. Konfiguracja nie zadaje pytań.
 2. Otwórz Ustawienia → System → Naprawy i wybierz **Przenieś zasób karty Device
-   Health**. Usuń starą instalację Device Health **Dashboard** w HACS. W
-   Ustawienia → Dashboardy → Zasoby sprawdź, czy stary zasób zniknął; jeśli nie,
-   usuń tylko jego wpis. Nie usuwaj istniejących kart ani innych zasobów. Karta
-   może chwilowo przestać się wyświetlać.
-3. Zatwierdź naprawę. Sprawdzi, czy nie pozostała stara kopia, i zarejestruje
-   moduł integracji. Jeśli sprawdzenie się nie powiedzie, usuń stary zasób i
-   ponów naprawę. Odśwież przeglądarkę i sprawdź kartę oraz jej ustawienia. Nie
-   dodawaj nowego modułu przed usunięciem starego: oba definiują tę samą kartę.
+   Health**. Usuń instalację Device Health **Dashboard** w HACS i w Ustawienia →
+   Dashboardy → Zasoby sprawdź, czy stary zasób zniknął; jeśli nie, usuń tylko
+   ten wpis. Nie usuwaj kart ani innych zasobów.
+3. Zatwierdź naprawę. Sprawdzi, czy nie została stara kopia, i zarejestruje
+   zasób integracji. Odśwież przeglądarkę i sprawdź karty.
 
 Bez Napraw usuń stary wpis i dodaj w Zasobach jako **moduł JavaScript** dokładnie
 `/ha_device_health/ha-device-health.js?v=5.3.0`, po czym odśwież przeglądarkę.
 Dla zasobów YAML zastąp stary wpis Device Health w `lovelace.resources` tym
-adresem i `type: module`, uruchom HA ponownie i odśwież przeglądarkę. Pozostałe
-wpisy zachowaj. Integracja nie przejmuje nieznanej lub ręcznej kopii: usuń ją
-samodzielnie przed ponowieniem, jeśli należy do Ciebie.
+adresem z `type: module`, uruchom HA ponownie i odśwież przeglądarkę. Aby wrócić,
+usuń integrację (usuwa tylko własny zasób), zainstaluj ponownie kartę Dashboard
+w HACS i odśwież przeglądarkę.
 
-Aby wrócić do poprzedniej wersji, usuń integrację i jej zasób Device Health
-(także dodany ręcznie), przywróć poprzednie wydanie Dashboard w HACS oraz jego
-zasób i odśwież przeglądarkę. Migracja nie edytuje konfiguracji dashboardów;
-kopię przywracaj tylko w razie potrzeby. Sprawdź, czy stara karta działa.
+### Optional entities for automations
+
+In the integration options an administrator can turn on **Publish global
+aggregates and Recorder statistics**. It is off by default. When on, Device
+Health publishes **Offline devices**, **Devices with low battery** and a
+**Problem** binary sensor on a Device Health service device. Anyone who can see
+these entities sees totals for all devices, including devices they cannot open
+themselves. Recorder keeps their history and statistics under its own retention
+and exclusion settings; turning the option off removes the live entities but not
+recorded history.
+
+### Who can use which feature
+
+With the integration, administrators can open **Feature access** in the card and
+limit diagnostics, history and automation actions to the household, administrators
+or selected users. These limits apply inside Home Assistant's own permissions; they
+do not hide entities elsewhere in Home Assistant.
 
 ## Quick start
 
@@ -374,6 +305,11 @@ Assistant Recorder under its own retention settings. The selected tab and instru
 in this browser for the plugin; those preferences are shared across its cards
 and accounts on the same HA origin. Browser storage contains no device names,
 addresses or alert history from this implementation.
+
+The optional integration stores its feature access settings and a record of the
+dashboard resource it created in Home Assistant's private storage. Removing the
+integration deletes both; recorded history of the optional entities stays in
+Recorder until it expires or you purge it.
 
 Only an explicit administrator Create action saves the two native automations
 and reloads them. Their configuration contains entity IDs and thresholds in your

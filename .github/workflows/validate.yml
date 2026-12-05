@@ -12,8 +12,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Frontend resource ownership
-        run: python3 -m unittest discover -s tests -p test_frontend_delivery.py -v
+      - name: Python unit tests (resources, repairs, options, versions)
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
       - name: Check bundled card matches dashboard card
         run: node scripts/sync-card.mjs --check
       - name: JS syntax (node --check)
@@ -57,6 +57,8 @@ jobs:
         run: python -m pip install pytest-homeassistant-custom-component==0.13.316
       - name: Integration tests
         run: python -m pytest tests_ha -q
+      - name: Aggregate model tests
+        run: python -m pytest tests/test_device_health_model.py -q
   ha-runtime:
     name: Native HA ${{ matrix.ha_version }}
     runs-on: ubuntu-latest

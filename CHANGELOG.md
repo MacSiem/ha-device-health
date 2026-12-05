@@ -1,14 +1,71 @@
 # Changelog — Device Health
 
-## 5.3.0 — upcoming Integration / planowana integracja
+## 5.3.0 (2026-12-06)
 
-- Add Devices summary grouping and sorting with distinct unavailable and no-entity-state counts; compact and tile views can open full diagnostics. Targeted native QA covers English light Sections and Polish dark Panel layouts with synthetic data. / Dodano grupowanie i sortowanie podsumowania Urządzeń z osobnymi licznikami niedostępnych oraz encji bez stanu; widoki compact i tile otwierają pełną diagnostykę. Celowane natywne QA obejmuje układy English light Sections i Polish dark Panel na danych syntetycznych.
-- The optional global aggregate entities are default-off. An administrator may opt in to publish Offline devices, Devices with low battery and Problem; Home Assistant Recorder then retains their history and statistics under its own retention/exclusion rules. / Opcjonalne globalne encje agregujące są domyślnie wyłączone. Administrator może jawnie włączyć publikację Offline devices, Devices with low battery i Problem; Recorder Home Assistant przechowuje ich historię i statystyki według własnej retencji i wykluczeń.
-- Candidate QA observed natural hourly statistics for both aggregate counts after a real hour boundary, without synthetic backfill. / QA kandydata odczytało naturalne statystyki godzinowe obu liczników po rzeczywistej granicy godziny, bez syntetycznego backfillu.
-- Candidate-only documentation: the Integration is not yet announced as available in HACS. The Dashboard transition, exact HACS distribution and the 27 December review remain release gates. / Dokumentacja dotyczy wyłącznie kandydata: Integration nie została jeszcze ogłoszona jako dostępna w HACS. Przejście Dashboard, dokładna dystrybucja HACS i przegląd 27 grudnia pozostają bramkami wydania.
-- Retain the root Dashboard asset during the catalog transition; exact stable-release QA in both HACS categories is required before progressing. / Zachowano plik Dashboard w katalogu głównym; przed kolejnym etapem wymagane jest QA dokładnego wydania w obu kategoriach HACS.
-- After the Dashboard transition period, migrate using the administrator Repairs flow: remove the old Dashboard installation/resource, confirm the check, and refresh. Existing dashboard cards and unrelated resources remain intact. YAML resources require the manual steps in README.
-- Po okresie przejściowym Dashboard użyj Napraw: usuń starą instalację/zasób Dashboard, potwierdź sprawdzenie i odśwież stronę. Istniejące karty i inne zasoby pozostają bez zmian. Dla zasobów YAML wykonaj ręczne kroki z README.
+Device Health is now also a Home Assistant integration that ships the same card.
+You can keep the Dashboard card or move to the integration; both show the same
+card. This release requires Home Assistant 2025.2 or later.
+
+### New: Device Health integration
+
+- Install **Device Health** from HACS as an **Integration**, restart Home
+  Assistant and add it under Settings → Devices & services. Setup asks no
+  questions. The integration serves the card itself and, on storage-mode
+  dashboards, adds the card resource for you.
+- Administrators can open **Feature access** in the card and limit diagnostics,
+  history and automation actions to the household, administrators or selected
+  users. The limits apply inside Home Assistant's own permissions.
+- Optional entities for automations: **Offline devices**, **Devices with low
+  battery** and **Problem**. They are off by default because anyone who can see
+  them sees totals for all devices. An administrator can turn them on in the
+  integration options; Recorder keeps their history under its own settings.
+- Removing the integration deletes only the dashboard resource it created and
+  its own stored settings. Resources you added or edited are never touched.
+
+### Card
+
+- New **compact** and **tile** layouts for small dashboard spaces, with a button
+  that opens full diagnostics. New cards from the card picker start as compact;
+  existing cards keep the full layout.
+- Choose which tabs are shown, the default tab and an area to limit the card
+  to, and hide the help text, in the visual editor.
+- Devices can be grouped by area and sorted. Unavailable devices and devices
+  without any entity state are now counted separately.
+- Administrators can preview the card and **Add to my dashboard**. The change is
+  saved once and checked, and can be undone while nobody else edits that
+  dashboard.
+- Recorded history shows which parts of the period Recorder actually covers,
+  compares connection observations by calendar week and formats dates like your
+  Home Assistant profile.
+- Narrow dashboard columns keep every control reachable.
+- The administrator notice about the Dashboard transition now says that the
+  integration is available and links to the migration steps. It is not shown
+  when the card runs with the integration. Administrators who hid the old notice
+  see the new one once.
+- A compact or tile card set to open the Device Health panel opens diagnostics in
+  the card when no such panel exists, instead of an empty page.
+- Includes all 4.3.1 and 4.3.2 fixes, such as in-place updates without jumping
+  and a single card picker entry.
+
+### Upgrading from 4.3.x
+
+- **Home Assistant 2024.1–2025.1:** stay on 4.3.2; 5.3.0 needs 2025.2.
+- **Keeping the Dashboard card:** update it in HACS as usual. The resource, your
+  cards and their settings stay as they are. Integration features (feature
+  access, optional entities) are not available without the integration.
+- **Moving to the integration:** you do not get a duplicate card. While the old
+  Dashboard resource exists, the integration leaves it in place, does not add
+  its own and shows the repair **Migrate the Device Health dashboard resource**.
+  Remove the Dashboard installation in HACS (or the old resource), submit the
+  repair and refresh the browser: the integration then registers its own
+  resource once. Dashboard card configurations are never edited.
+- **YAML-managed resources:** the integration does not change them. Replace the
+  old Device Health entry with `/ha_device_health/ha-device-health.js?v=5.3.0`
+  and `type: module` yourself.
+- Preferences stored in the browser (selected tab, dismissed help and support
+  link) carry over. There is no other data to migrate: live alert history and
+  dismissals stay in card memory as before, and recorded history comes from
+  Recorder.
 
 ## 4.3.2 (2026-12-05)
 
