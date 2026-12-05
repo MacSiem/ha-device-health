@@ -1,7 +1,9 @@
 # Changelog — Device Health
 
-## 4.3.2 (Unreleased)
+## 4.3.2 (2026-12-05)
 
+- When only times or values in the device table change (for example "last seen"),
+  just that text is updated; the table and the phone list are not rebuilt.
 - Sensor updates refresh only the open tab, and only when something visible
   changed. Scroll position (page, table and lists), focus, cursor position,
   unsaved choices and opened details stay in place, so the card no longer jumps.

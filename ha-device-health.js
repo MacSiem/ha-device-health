@@ -3717,7 +3717,7 @@ class HADeviceHealth extends HTMLElement {
       const region = this.shadowRoot.querySelector('.dh-tab-region');
       if (region) {
         if (tabRegion !== this._renderedTabRegion) {
-          this._patchTabRegion(region, tabRegion, recordFocus);
+          if (!this._patchTabRegionCells(region, this._renderedTabRegion, tabRegion)) this._patchTabRegion(region, tabRegion, recordFocus);
           this._renderedTabRegion = tabRegion;
         }
         return;
@@ -3925,6 +3925,50 @@ ${_FAMILY_RECORD_CSS}
   // before the next paint, what the user holds there: scroll offsets of the
   // page and inner scrollers, focus and selection, unsaved control values and
   // open disclosures. Elements are matched by tag, id, classes and data-*.
+  // 4.3.2: when a refresh only changes the text of device table cells (for example
+  // "last seen" times), update those text nodes in place. Nothing is rebuilt, so the
+  // table, the narrow record list, focus, open records and scroll stay untouched.
+  // Any other difference returns false and the region is patched as a whole.
+  _patchTabRegionCells(region, oldMarkup, newMarkup) {
+    if (typeof oldMarkup !== 'string' || typeof newMarkup !== 'string') return false;
+    const a = oldMarkup.split(/(<[^>]*>)/), b = newMarkup.split(/(<[^>]*>)/);
+    if (a.length !== b.length) return false;
+    const changed = [];
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] === b[i]) continue;
+      if (i % 2 === 1 || !a[i].trim() || !b[i].trim()) return false;
+      if (!/^<td[\s>]/i.test(a[i - 1] || '') || !/^<\/td>/i.test(a[i + 1] || '')) return false;
+      changed.push(i);
+    }
+    if (!changed.length || changed.length > 200) return false;
+    const doc = this.ownerDocument;
+    const tpl = doc.createElement('template');
+    tpl.innerHTML = oldMarkup;
+    const decode = html => { const t = doc.createElement('template'); t.innerHTML = html; return t.content.textContent; };
+    const table = region.querySelector('table[data-device-records]');
+    const body = table?.tBodies?.[0];
+    if (!body) return false;
+    const mount = this._familyRecordMount?.table === table ? this._familyRecordMount : null;
+    const targets = [];
+    for (const index of changed) {
+      // Find the template cell that holds this token: the n-th <td> opening before it.
+      const cellOrdinal = a.slice(0, index).filter(token => /^<td[\s>]/i.test(token)).length - 1;
+      const cell = tpl.content.querySelectorAll('td')[cellOrdinal];
+      const row = cell?.parentElement;
+      const tplTable = row?.closest('table');
+      if (!cell || !tplTable?.hasAttribute('data-device-records') || row.parentElement !== tplTable.tBodies[0]) return false;
+      if (cell.childNodes.length !== 1 || cell.firstChild.nodeType !== 3 || cell.firstChild.data !== decode(a[index])) return false;
+      const r = row.sectionRowIndex, c = cell.cellIndex;
+      const liveCell = body.rows[r]?.cells[c];
+      const item = mount?.items?.[r]?.cells?.[c];
+      const node = item ? item.nodes[0] : liveCell?.firstChild;
+      if (!liveCell || !node || node.nodeType !== 3 || node.data !== cell.firstChild.data) return false;
+      targets.push([node, decode(b[index])]);
+    }
+    for (const [node, text] of targets) node.data = text;
+    return true;
+  }
+
   _patchTabRegion(region, markup, recordFocus) {
     const root = this.shadowRoot;
     const keyOf = node => [node.localName, node.id, ...[...node.classList].filter(name => name !== 'active').sort(),

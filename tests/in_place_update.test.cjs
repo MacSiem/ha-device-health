@@ -194,3 +194,21 @@ test('theme detection reads computed style only when the theme changes', () => {
     w.getComputedStyle = original;
   } finally { dom.window.close(); }
 });
+
+test('a refresh that only changes cell text keeps the table and patches the text in place', () => {
+  for (const narrow of [false, true]) {
+    const { dom, w, card, root, state, update } = setup({ narrow });
+    try {
+      const table = root.querySelector('table[data-device-records]');
+      const before = root.querySelector('.device-table tbody').textContent;
+      const records = []; const observer = new w.MutationObserver(list => records.push(...list));
+      observer.observe(root, { subtree: true, childList: true });
+      const next = state('binary_sensor.qa_link', 'on', { device_class: 'connectivity' });
+      next.last_changed = next.last_updated = '2026-11-02T00:00:00Z';
+      update({ 'binary_sensor.qa_link': next });
+      assert.equal(root.querySelector('table[data-device-records]'), table, `table kept (narrow=${narrow})`);
+      assert.equal(observer.takeRecords().filter(r => r.removedNodes.length).length, 0, 'no nodes removed');
+      assert.notEqual(root.querySelector('.device-table tbody').textContent + (narrow ? root.querySelector('.ht-device-records')?.textContent : ''), before);
+    } finally { dom.window.close(); }
+  }
+});
