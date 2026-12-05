@@ -49,7 +49,7 @@ for (const language of ['en', 'pl']) test(`all existing tabs share their origina
       f.picker().focus(); f.picker().value = tab;
       f.picker().dispatchEvent(new f.dom.window.Event('change', { bubbles: true }));
       assert.equal(f.activeTab(), tab);
-      assert.equal(f.dom.window.location.hash, '#' + f.card._toolId + '/' + tab, 'Original navigation URL handler is retained');
+      assert.equal(f.dom.window.location.hash, '', 'A dashboard card does not rewrite the view URL');
       assert.equal(f.picker().value, tab);
       assert.deepEqual(options(), tabs, 'No arbitrary removal of less-used views');
       assert.equal(f.root.activeElement, f.picker());

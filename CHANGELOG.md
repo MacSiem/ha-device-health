@@ -1,6 +1,26 @@
 # Changelog — Device Health
 
-## 4.3.1 (unreleased)
+## 4.3.2 (2026-12-05)
+
+- When only times or values in the device table change (for example "last seen"),
+  just that text is updated; the table and the phone list are not rebuilt.
+- Sensor updates refresh only the open tab, and only when something visible
+  changed. Scroll position (page, table and lists), focus, cursor position,
+  unsaved choices and opened details stay in place, so the card no longer jumps.
+- Lower background work on large installations: each update checks only the
+  entities and attributes the card displays, and the theme is re-read only when
+  the Home Assistant theme changes.
+- Long device names in the Alerts tab wrap within the alert row on narrow
+  phones instead of running off the card; button and tab labels wrap between
+  words.
+- On a dashboard, switching tabs no longer changes the browser address, so
+  other cards on the same view and existing address parameters are unaffected.
+  As a sidebar panel the address still records the selected tab and now keeps
+  its query parameters.
+- The card appears only once in the card picker even if its resource is loaded
+  twice.
+
+## 4.3.1 (2026-11-26)
 
 - Inform administrators in Polish or English that the Dashboard listing will be
   removed after a transition period and succeeded by an Integration. Update the

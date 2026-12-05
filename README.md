@@ -1,6 +1,6 @@
 # HA Device Health
 
-![Preview](banner.png)
+![Device Health — batteries, offline and weak devices](banner.png)
 
 Monitor the health of your Home Assistant devices from one Lovelace card:
 battery levels, availability and alerts. Zero configuration — add the card and it
@@ -36,6 +36,11 @@ registries through your Home Assistant connection — no extra integration or YA
    lasts until recovery; a later incident can alert again. Live alert history and dismissal
    are held in card memory and reset when the card is recreated or the account
    changes. The separate recorded history below uses Home Assistant Recorder. Counts that need registry identity show a dash while it is unavailable.
+
+Sensor updates refresh the open tab in place, at most once every 5 seconds and
+only when something visible changed; scroll position, focus, typed text and
+opened details are kept. On a dashboard the card does not change the browser
+address. Opened as a sidebar panel, the address records the selected tab.
 
 ### What is automatic vs. manual
 
