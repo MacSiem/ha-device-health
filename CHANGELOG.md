@@ -26,6 +26,9 @@ card. This release requires Home Assistant 2025.2 or later.
 
 ### Card
 
+- The Network tab draws the signal chart only when at least one device reports a
+  measured signal strength; without one it shows the explanation and no empty
+  chart area.
 - New **compact** and **tile** layouts for small dashboard spaces, with a button
   that opens full diagnostics. New cards from the card picker start as compact;
   existing cards keep the full layout.

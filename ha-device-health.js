@@ -4523,7 +4523,7 @@ class HADeviceHealth extends HTMLElement {
 
       html += `
           </div>
-          <canvas id="signal-chart" width="400" height="250"></canvas>
+          ${allNetDevices.some(d => typeof d.rssi === 'number' && Number.isFinite(d.rssi)) ? '<canvas id="signal-chart" width="400" height="250"></canvas>' : ''}
       `;
       if (!allNetDevices.length) html += `<div class="empty-state">${this._t('noNetworkEvidence')}</div>`;
 

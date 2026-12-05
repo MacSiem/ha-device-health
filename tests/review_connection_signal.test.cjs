@@ -103,3 +103,16 @@ test('invalid RSSI scalars yield unknown, never fabricated zero or a weak signal
     finally { dom.window.close(); }
   }
 });
+
+test('network tab draws the signal chart only when a measured RSSI exists', () => {
+  const cases = [[[], false], [[state('sensor.qa_signal', 'unavailable', { ssid: 'QA', rssi: null })], false],
+    [[state('sensor.qa_signal', '-61', { ssid: 'QA', rssi: -61 })], true]];
+  for (const [states, chart] of cases) {
+    const { dom, card } = setup(states);
+    try {
+      card._activeTab = 'network'; card._render();
+      assert.equal(Boolean(card.shadowRoot.querySelector('#signal-chart')), chart, JSON.stringify(states.map(s => s.attributes)));
+      if (!states.length) assert.match(card.shadowRoot.textContent, /No connection evidence/);
+    } finally { dom.window.close(); }
+  }
+});
