@@ -34,3 +34,13 @@ def test_unregistered_battery_and_invalid_readings():
     assert model.classify({}, {}, states) == (None, 1, True)
     states['sensor.remote_battery'].state = 'unknown'
     assert model.classify({}, {}, states) == (None, None, None)
+
+def test_only_connectivity_trackers_and_batteries_can_change_aggregates():
+    assert not model.may_affect('sensor.kitchen_power', Obj(attributes={'unit_of_measurement': 'W'}))
+    assert not model.may_affect('sensor.humidity', Obj(attributes={'unit_of_measurement': '%', 'device_class': 'humidity'}))
+    assert not model.may_affect('binary_sensor.door', Obj(attributes={'device_class': 'door'}))
+    assert not model.may_affect('sensor.remote_battery', None)
+    assert model.may_affect('sensor.remote_battery', Obj(attributes={'unit_of_measurement': '%'}))
+    assert model.may_affect('sensor.remote', Obj(attributes={'unit_of_measurement': '%', 'device_class': 'battery'}))
+    assert model.may_affect('binary_sensor.link', Obj(attributes={'device_class': 'connectivity'}))
+    assert model.may_affect('device_tracker.phone', Obj(attributes={}))

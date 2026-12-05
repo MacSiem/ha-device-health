@@ -202,3 +202,10 @@ async def async_unregister_card(hass: HomeAssistant) -> None:
             await _delete_owned(state, resources, owned, record)
 
 
+async def async_remove_ownership_if_empty(hass: HomeAssistant) -> None:
+    """Delete the receipt store once no owned resource remains to clean up."""
+    state = _ownership(hass)
+    async with state.lock:
+        # A remaining receipt is the only record of a resource still to delete.
+        if not await state.load():
+            await state.store().async_remove()

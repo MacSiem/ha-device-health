@@ -14,7 +14,10 @@ class Aggregate:
         self._entry = entry
         self._attr_unique_id = f"{entry.entry_id}_{key}"
         self._attr_translation_key = key
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry.entry_id)}, name="Device Health", manufacturer="MacSiem")
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)}, name="Device Health", manufacturer="MacSiem",
+            entry_type=dr.DeviceEntryType.SERVICE,
+        )
 
     async def async_added_to_hass(self):
         await super().async_added_to_hass()

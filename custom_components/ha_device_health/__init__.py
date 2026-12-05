@@ -9,6 +9,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import config_validation as cv
 from .const import CONF_GLOBAL_AGGREGATES, DOMAIN, SIGNAL
+from .model import may_affect
 from . import frontend, websocket_api
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -36,6 +37,11 @@ async def async_setup_entry(hass, entry):
     def changed(event):
         if event.event_type == EVENT_STATE_CHANGED:
             entity_id = event.data.get("entity_id", "")
+            # Most state changes (power, temperature, ...) cannot change the
+            # aggregates; skip them instead of reclassifying every entity.
+            if not (may_affect(entity_id, event.data.get("old_state"))
+                    or may_affect(entity_id, event.data.get("new_state"))):
+                return
             registry_entry = er.async_get(hass).async_get(entity_id)
             if registry_entry and registry_entry.config_entry_id == entry.entry_id:
                 return
@@ -79,4 +85,5 @@ async def async_unload_entry(hass, entry):
 
 async def async_remove_entry(hass, entry):
     ir.async_delete_issue(hass, DOMAIN, "legacy_card_resource")
+    await frontend.async_remove_ownership_if_empty(hass)
     await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.access", private=True, atomic_writes=True).async_remove()

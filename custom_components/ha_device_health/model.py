@@ -1,6 +1,23 @@
 """Pure classification shared by native entities; absent observations stay unknown."""
 import math
 
+def _battery_candidate(entity_id, attrs):
+    name_match = '_battery' in entity_id or 'battery_level' in entity_id
+    return attrs.get('unit_of_measurement') == '%' and (
+        attrs.get('device_class') == 'battery' or (not attrs.get('device_class') and name_match))
+
+
+def may_affect(entity_id, state):
+    """Return whether a state can change classify(); None states never do."""
+    if state is None:
+        return False
+    if entity_id.startswith('binary_sensor.'):
+        return state.attributes.get('device_class') == 'connectivity'
+    if entity_id.startswith('device_tracker.'):
+        return True
+    return _battery_candidate(entity_id, state.attributes)
+
+
 def classify(devices, entries, states, threshold=20):
     connections = {device_id: [] for device_id in devices}
     batteries = {}
@@ -17,8 +34,7 @@ def classify(devices, entries, states, threshold=20):
                   and (attrs.get('source_type') == 'router' or attrs.get('tracking_type') == 'connection')
                   and isinstance(value, str) and value.strip()):
                 connections[device_id].append(value != 'not_home')
-        name_match = '_battery' in entity_id or 'battery_level' in entity_id
-        if attrs.get('unit_of_measurement') != '%' or not (attrs.get('device_class') == 'battery' or (not attrs.get('device_class') and name_match)):
+        if not _battery_candidate(entity_id, attrs):
             continue
         try:
             level = float(value)

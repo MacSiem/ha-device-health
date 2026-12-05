@@ -1,14 +1,16 @@
 """Device Health in a real Home Assistant test instance."""
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 from homeassistant import config_entries
 from homeassistant.components.repairs.const import DOMAIN as REPAIRS_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
 from homeassistant.setup import async_setup_component
 
+from custom_components.ha_device_health import native
 from custom_components.ha_device_health.const import CONF_GLOBAL_AGGREGATES, DOMAIN
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,6 +59,23 @@ async def test_config_flow_needs_no_input_and_allows_one_entry(hass):
     assert not er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
 
 
+async def test_opted_in_aggregates_have_translations_and_a_service_device(hass):
+    entry = await _setup(hass, aggregates=True)
+    entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    assert sorted(item.translation_key for item in entities) == ["low_battery", "offline", "problem"]
+    device_ids = {item.device_id for item in entities}
+    assert len(device_ids) == 1 and None not in device_ids
+    device = dr.async_get(hass).async_get(device_ids.pop())
+    assert device.name == "Device Health"
+    assert device.entry_type is dr.DeviceEntryType.SERVICE
+    for language in ("en", "pl"):
+        strings = json.loads((COMPONENT / "translations" / f"{language}.json").read_text(encoding="utf-8"))
+        for item in entities:
+            assert strings["entity"][item.domain][item.translation_key]["name"]
+        assert strings["options"]["step"]["init"]["data"][CONF_GLOBAL_AGGREGATES]
+        assert strings["issues"]["legacy_card_resource"]["fix_flow"]["step"]["init"]["description"]
+
+
 async def test_existing_4_3_card_resource_is_kept_without_a_duplicate(hass):
     """Upgrading from the HACS Dashboard card keeps one card module loaded."""
     assert await async_setup_component(hass, "lovelace", {})
@@ -85,6 +104,44 @@ async def test_existing_4_3_card_resource_is_kept_without_a_duplicate(hass):
     await hass.async_block_till_done()
     assert await _urls(hass) == sorted([CARD_URL, UNRELATED_URL])
     assert ir.async_get(hass).async_get_issue(DOMAIN, "legacy_card_resource") is None
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_unload_and_remove_delete_only_own_resource_and_data(hass, hass_storage):
+    assert await async_setup_component(hass, "lovelace", {})
+    await _add_resource(hass, UNRELATED_URL)
+    entry = await _setup(hass)
+    assert await _urls(hass) == sorted([CARD_URL, UNRELATED_URL])
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert await _urls(hass) == [UNRELATED_URL]
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert await _urls(hass) == sorted([CARD_URL, UNRELATED_URL])
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert await _urls(hass) == [UNRELATED_URL]
+    assert not [key for key in hass_storage if key.startswith(DOMAIN)]
+
+
+async def test_unrelated_state_changes_do_not_recompute_aggregates(hass):
+    entry = await _setup(hass, aggregates=True)
+    calls = []
+    original = native.classify
+
+    def counting(*args, **kwargs):
+        calls.append(args)
+        return original(*args, **kwargs)
+
+    with patch.object(native, "classify", counting):
+        for value in range(20):
+            hass.states.async_set("sensor.kitchen_power", str(value), {"unit_of_measurement": "W", "device_class": "power"})
+            hass.states.async_set("sensor.kitchen_humidity", str(40 + value), {"unit_of_measurement": "%", "device_class": "humidity"})
+            await hass.async_block_till_done()
+        assert calls == []
+        hass.states.async_set("sensor.remote_battery", "10", {"unit_of_measurement": "%", "device_class": "battery"})
+        await hass.async_block_till_done()
+        assert calls
+    assert hass.states.get("sensor.device_health_devices_with_low_battery").state == "1"
     assert entry.state is ConfigEntryState.LOADED
 
 
