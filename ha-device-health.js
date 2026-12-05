@@ -3471,7 +3471,7 @@ class HADeviceHealth extends HTMLElement {
     const status = known ? `${offline.length} offline · ${low.length} ${pl ? 'baterie' : 'batteries'}` : (pl ? 'Dane niedostępne' : 'Data unavailable');
     this._renderedLang = this._lang; this._renderedIsAdmin = this._hass.user?.is_admin === true; this._renderedAreas=this._hass?.areas; this._lastRenderTime=Date.now();
     this.shadowRoot.innerHTML = `<style>:host{display:block;min-width:0;container-type:inline-size;color:var(--primary-text-color);font-size:14px}.simple{box-sizing:border-box;min-width:0;padding:16px;background:var(--ha-card-background,var(--card-background-color));border:1px solid var(--divider-color);border-radius:var(--ha-card-border-radius,12px)}.simple-header{display:flex;align-items:center;gap:12px}.simple-header strong{flex:1}.simple-header ha-icon{color:var(--primary-color);flex:none}.simple-open{min-height:44px;padding:8px 14px;background:transparent;color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:8px}.simple ul{padding-left:20px;margin:8px 0}.simple li{overflow-wrap:anywhere}@container (max-width: 260px){.simple{padding:10px}.simple-header{flex-wrap:wrap;gap:6px}.simple-header strong{min-width:0;overflow-wrap:anywhere}.simple-open{max-width:100%;white-space:normal}}</style><div class="simple"><div class="simple-header"><ha-icon icon="mdi:devices" aria-hidden="true"></ha-icon><strong>${_esc(this._config.title ?? this._t('deviceHealth'))}<br><span>${_esc(status)}</span></strong><button type="button" class="simple-open">${pl?'Pokaż':'Show'}</button></div>${this._config.variant === 'compact' ? `<ul>${problems.slice(0,2).map(p=>`<li>${_esc(p.name)} · ${_esc(p.detail)}</li>`).join('')}</ul>${known && !problems.length ? (uncertain ? (pl?'Niektóre stany są nieznane.':'Some states are unknown.') : devices.length ? (pl?'Wszystkie urządzenia działają.':'All devices are working.') : (pl?'Nie znaleziono urządzeń.':'No devices found.')) : problems.length > 2 ? `+ ${problems.length-2}` : ''}` : ''}</div>`;
-    this.shadowRoot.querySelector('.simple-open').addEventListener('click',()=>{const target=this._config.tap_target;if(typeof target==='string' && target.startsWith('/') && !target.startsWith('//')){history.pushState(null,'',target);window.dispatchEvent(new Event('location-changed'));return;}this._simpleExpanded=true;this._render();this.shadowRoot.querySelector('.simple-close')?.focus();});
+    this.shadowRoot.querySelector('.simple-open').addEventListener('click',()=>{const target=this._config.tap_target;if(typeof target==='string' && target.startsWith('/') && !target.startsWith('//') && this._hass?.panels?.[target.slice(1).split(/[/?#]/)[0]]){history.pushState(null,'',target);window.dispatchEvent(new Event('location-changed'));return;}this._simpleExpanded=true;this._render();this.shadowRoot.querySelector('.simple-close')?.focus();});
   }
 
   // inPlace (background refresh): when only the active tab's content changed,
@@ -5407,7 +5407,7 @@ class HaDeviceHealthEditor extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
     const lang = hass?.language?.startsWith('pl') ? 'pl' : 'en';
-    if (lang !== this._renderedLanguage || hass?.areas !== this._renderedAreas) this._render();
+    if (lang !== this._renderedLanguage || hass?.areas !== this._renderedAreas || Boolean(hass?.panels?.['ha-device-health']) !== this._renderedPanel) this._render();
   }
   _dispatch() {
     this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: this._config }, bubbles: true, composed: true }));
@@ -5445,7 +5445,7 @@ class HaDeviceHealthEditor extends HTMLElement {
             </div>
       <label for="cf_variant">${lang==='pl'?'Wariant':'Variant'}</label><select id="cf_variant">${['full','compact','tile'].map(v=>`<option value="${v}" ${(this._config.variant || 'full')===v?'selected':''}>${v}</option>`).join('')}</select>
       <label for="cf_default_tab">${lang==='pl'?'Domyślna zakładka':'Default tab'}</label><select id="cf_default_tab">${['devices','batteries','network','alerts'].map(v=>`<option value="${v}" ${(this._config.default_tab || 'devices')===v?'selected':''}>${_esc(labels[v])}</option>`).join('')}</select>
-      <label for="cf_tap_target">${lang==='pl'?'Otwórz pełną diagnostykę':'Open full diagnostics'}</label><select id="cf_tap_target"><option value="inline">${lang==='pl'?'W karcie':'In card'}</option><option value="/ha-device-health">${lang==='pl'?'Panel Device Health':'Device Health panel'}</option></select>
+      <label for="cf_tap_target">${lang==='pl'?'Otwórz pełną diagnostykę':'Open full diagnostics'}</label><select id="cf_tap_target"><option value="inline">${lang==='pl'?'W karcie':'In card'}</option>${this._hass?.panels?.['ha-device-health'] || this._config.tap_target === '/ha-device-health' ? `<option value="/ha-device-health">${lang==='pl'?'Panel Device Health':'Device Health panel'}</option>` : ''}</select>
       <label for="cf_area_id">${lang==='pl'?'Obszar':'Area'}</label><select id="cf_area_id"><option value="">${lang==='pl'?'Wszystkie':'All'}</option><option value="__none__">${lang==='pl'?'Bez obszaru':'No area'}</option>${Object.values(this._hass?.areas || {}).map(a=>`<option value="${_esc(a.area_id)}" ${this._config.area_id===a.area_id?'selected':''}>${_esc(a.name)}</option>`).join('')}</select>
       <label for="cf_show_help">${lang==='pl'?'Pokaż pomoc':'Show help'}</label><input type="checkbox" id="cf_show_help" ${this._config.show_help===false?'':'checked'}>
       <label for="cf_show_support">${lang==='pl'?'Pokaż wsparcie':'Show support'}</label><input type="checkbox" id="cf_show_support" ${this._config.show_support===false?'':'checked'}>
@@ -5457,6 +5457,7 @@ class HaDeviceHealthEditor extends HTMLElement {
         for (const key of ['show_help','show_support']) this.shadowRoot.getElementById(`cf_${key}`).addEventListener('change',e=>{this._config={...this._config,[key]:e.target.checked};this._dispatch();});
         this.shadowRoot.querySelectorAll('[data-tab-option]').forEach(box=>box.addEventListener('change',()=>{const tabs=[...this.shadowRoot.querySelectorAll('[data-tab-option]:checked')].map(x=>x.dataset.tabOption);if(!tabs.length){box.checked=true;return;}this._config={...this._config,tabs};this._dispatch();}));
         this._renderedAreas=this._hass?.areas;
+        this._renderedPanel=Boolean(this._hass?.panels?.['ha-device-health']);
         this._renderedLanguage = lang;
         const f_title = this.shadowRoot.querySelector('#cf_title');
         if (f_title) f_title.addEventListener('input', (e) => {
