@@ -1,0 +1,23 @@
+name: ha-runtime
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ha-runtime:
+    name: Native HA ${{ matrix.ha_version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ha_version: ['2025.2.0', '2026.11.3', '2026.12.0b3']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and run native Home Assistant runtime pin
+        run: python3 tests/run_device_health_ha_runtime.py '${{ matrix.ha_version }}'
