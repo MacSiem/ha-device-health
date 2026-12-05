@@ -1,0 +1,107 @@
+"""Device Health in a real Home Assistant test instance."""
+import json
+from pathlib import Path
+
+from homeassistant import config_entries
+from homeassistant.components.repairs.const import DOMAIN as REPAIRS_DOMAIN
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.setup import async_setup_component
+
+from custom_components.ha_device_health.const import CONF_GLOBAL_AGGREGATES, DOMAIN
+
+ROOT = Path(__file__).resolve().parents[1]
+COMPONENT = ROOT / "custom_components" / DOMAIN
+CARD_URL = "/ha_device_health/ha-device-health.js?v=5.3.0"
+LEGACY_HACS_URL = "/hacsfiles/ha-device-health/ha-device-health.js?hacstag=123456789432"
+UNRELATED_URL = "/hacsfiles/other-card/other-card.js?hacstag=1"
+
+
+async def _resources(hass):
+    resources = hass.data["lovelace"].resources
+    if not resources.loaded:
+        await resources.async_load()
+        resources.loaded = True
+    return resources
+
+
+async def _add_resource(hass, url):
+    return await (await _resources(hass)).async_create_item({"res_type": "module", "url": url})
+
+
+async def _urls(hass):
+    return sorted(item["url"] for item in (await _resources(hass)).async_items())
+
+
+async def _setup(hass, *, aggregates=False):
+    assert await async_setup_component(hass, "lovelace", {})
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    entry = result["result"]
+    if aggregates:
+        hass.config_entries.async_update_entry(entry, options={CONF_GLOBAL_AGGREGATES: True})
+        await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    return entry
+
+
+async def test_config_flow_needs_no_input_and_allows_one_entry(hass):
+    entry = await _setup(hass)
+    assert entry.data == {} and entry.options == {}
+    again = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    assert again["type"] is FlowResultType.ABORT and again["reason"] == "already_configured"
+    assert await _urls(hass) == [CARD_URL]
+    # Aggregates are opt-in: nothing is published out of the box.
+    assert not er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+
+
+async def test_existing_4_3_card_resource_is_kept_without_a_duplicate(hass):
+    """Upgrading from the HACS Dashboard card keeps one card module loaded."""
+    assert await async_setup_component(hass, "lovelace", {})
+    assert await async_setup_component(hass, "repairs", {})
+    await _add_resource(hass, LEGACY_HACS_URL)
+    await _add_resource(hass, UNRELATED_URL)
+    entry = await _setup(hass)
+    assert await _urls(hass) == sorted([LEGACY_HACS_URL, UNRELATED_URL])
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, "legacy_card_resource")
+    assert issue is not None and issue.is_fixable
+
+    # Submitting the repair while the old copy is still present changes nothing.
+    manager = hass.data[REPAIRS_DOMAIN]["flow_manager"]
+    flow = await manager.async_init(DOMAIN, data={"issue_id": "legacy_card_resource"})
+    assert flow["type"] is FlowResultType.FORM
+    flow = await manager.async_configure(flow["flow_id"], {})
+    assert flow["errors"] == {"base": "legacy_resource_remains"}
+    assert await _urls(hass) == sorted([LEGACY_HACS_URL, UNRELATED_URL])
+
+    # After HACS removes the Dashboard copy, the repair registers the bundled card once.
+    resources = await _resources(hass)
+    legacy = next(item for item in resources.async_items() if item["url"] == LEGACY_HACS_URL)
+    await resources.async_delete_item(legacy["id"])
+    flow = await manager.async_configure(flow["flow_id"], {})
+    assert flow["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert await _urls(hass) == sorted([CARD_URL, UNRELATED_URL])
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "legacy_card_resource") is None
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_household_user_gets_no_admin_data(hass, hass_ws_client, hass_read_only_access_token):
+    entry = await _setup(hass)
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    await client.send_json_auto_id({"type": f"{DOMAIN}/access"})
+    access = await client.receive_json()
+    assert access["success"] and "entry_id" not in access["result"] and access["result"]["can_manage"] is False
+    for message in (
+        {"type": f"{DOMAIN}/policy/get", "entry_id": entry.entry_id},
+        {"type": f"{DOMAIN}/policy/set", "entry_id": entry.entry_id, "policy": {"schema": 1, "features": {}}, "revision": 0},
+    ):
+        await client.send_json_auto_id(message)
+        denied = await client.receive_json()
+        assert not denied["success"] and denied["error"]["code"] == "unauthorized"
+    admin = await hass_ws_client(hass)
+    await admin.send_json_auto_id({"type": f"{DOMAIN}/access"})
+    access = await admin.receive_json()
+    assert access["success"] and access["result"]["entry_id"] == entry.entry_id

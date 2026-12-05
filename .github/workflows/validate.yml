@@ -45,6 +45,18 @@ jobs:
           npm ci >/dev/null 2>&1
           node .github/smoke.cjs
           node --test tests/*.test.cjs
+  ha-tests:
+    name: Home Assistant test instance
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install Home Assistant test harness
+        run: python -m pip install pytest-homeassistant-custom-component==0.13.316
+      - name: Integration tests
+        run: python -m pytest tests_ha -q
   ha-runtime:
     name: Native HA ${{ matrix.ha_version }}
     runs-on: ubuntu-latest
