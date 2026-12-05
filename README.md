@@ -1,6 +1,6 @@
 # HA Device Health
 
-![Preview](banner.png)
+![Device Health — batteries, offline and weak devices](banner.png)
 
 Monitor the health of your Home Assistant devices from one Lovelace card:
 battery levels, availability and alerts. Zero configuration — add the card and it
