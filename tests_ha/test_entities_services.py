@@ -30,6 +30,17 @@ async def _setup(hass, options=None):
     return entry
 
 
+async def _existing_entry(hass, options):
+    """An entry as an earlier release stored it (5.3 created it with no options)."""
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=DOMAIN, title="Device Health", data={}, options=options)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    return entry
+
+
 def _device(hass, *, link=None, battery=None, name=PRIVATE_NAME, suffix="garage"):
     """One physical device with a connectivity link and a battery sensor."""
     source = MockConfigEntry(domain="test")
@@ -107,7 +118,7 @@ async def test_refresh_service_returns_counts_and_updates_published_entities(has
 
 async def test_refresh_without_published_aggregates_answers_the_admin_only(hass, hass_admin_user):
     _device(hass, battery=5)
-    entry = await _setup(hass)
+    entry = await _existing_entry(hass, {CONF_GLOBAL_AGGREGATES: False})
     response = await hass.services.async_call(
         DOMAIN, "refresh", {}, blocking=True, return_response=True, context=Context(user_id=hass_admin_user.id))
     assert response["low_battery"] == 1 and response["published"] is False
@@ -148,3 +159,36 @@ async def test_diagnostics_hold_counts_and_flags_only(hass):
     assert result["aggregates"]["offline"] == 1 and result["aggregates"]["problem_devices"] == 1
     dumped = json.dumps(result)
     assert PRIVATE_NAME not in dumped and "binary_sensor." not in dumped and "sensor." not in dumped
+
+
+async def test_5_3_entry_without_a_stored_choice_publishes_the_totals(hass, hass_ws_client):
+    """5.3 created entries with data={} and no options; only saving the options stored a value."""
+    entry = await _existing_entry(hass, {})
+    assert len(er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)) == 6
+    assert hass.states.get("binary_sensor.device_health_problem") is not None
+    assert entry.options == {}, "nothing is written to an existing entry"
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    defaults = {str(key): key.default() for key in flow["data_schema"].schema}
+    assert defaults[CONF_GLOBAL_AGGREGATES] is True
+    result = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    assert result["options"]["global_aggregates"] is True
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": f"{DOMAIN}/access"})
+    assert (await client.receive_json())["result"]["totals"] is True
+
+
+@pytest.mark.parametrize("stored", [False, True])
+async def test_a_stored_choice_is_kept(hass, hass_ws_client, hass_read_only_access_token, stored):
+    entry = await _existing_entry(hass, {CONF_GLOBAL_AGGREGATES: stored})
+    assert entry.options == {CONF_GLOBAL_AGGREGATES: stored}
+    published = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    assert len(published) == (6 if stored else 0)
+    assert (hass.states.get("binary_sensor.device_health_problem") is not None) is stored
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    defaults = {str(key): key.default() for key in flow["data_schema"].schema}
+    assert defaults[CONF_GLOBAL_AGGREGATES] is stored
+    # A household user learns only whether the totals are published.
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    await client.send_json_auto_id({"type": f"{DOMAIN}/access"})
+    access = (await client.receive_json())["result"]
+    assert access["totals"] is stored and "entry_id" not in access

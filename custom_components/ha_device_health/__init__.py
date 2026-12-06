@@ -13,7 +13,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
-from .const import AGGREGATE_KEYS, CONF_GLOBAL_AGGREGATES, DOMAIN, SERVICE_REFRESH, SIGNAL, battery_threshold
+from .const import AGGREGATE_KEYS, DOMAIN, SERVICE_REFRESH, SIGNAL, battery_threshold, global_aggregates
 from .model import may_affect
 from . import frontend, native, websocket_api
 
@@ -29,7 +29,7 @@ async def async_setup(hass, config):
         """Recompute the aggregates; administrators and automations only.
 
         The response holds counts only, never device names or IDs. Entities are
-        updated only when the administrator published global aggregates.
+        updated only while the device totals are published.
         """
         # Same check as HA's admin services; HA 2025.2 admin services cannot return a response.
         if call.context.user_id:
@@ -84,7 +84,7 @@ async def async_setup_entry(hass, entry):
     for event in (EVENT_STATE_CHANGED, dr.EVENT_DEVICE_REGISTRY_UPDATED, er.EVENT_ENTITY_REGISTRY_UPDATED):
         entry.async_on_unload(hass.bus.async_listen(event, changed))
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
-    hass.data[DOMAIN][entry.entry_id]["platforms_loaded"] = entry.options.get(CONF_GLOBAL_AGGREGATES) is True
+    hass.data[DOMAIN][entry.entry_id]["platforms_loaded"] = global_aggregates(entry)
     if hass.data[DOMAIN][entry.entry_id]["platforms_loaded"]:
         runtime = native.AggregateRuntime(hass, entry)
         hass.data[DOMAIN][entry.entry_id]["runtime"] = runtime

@@ -40,6 +40,8 @@ class OptionsCompatTest(unittest.IsolatedAsyncioTestCase):
             mods['device_test.const'].CONF_GLOBAL_AGGREGATES = 'global_aggregates'
             mods['device_test.const'].CONF_BATTERY_THRESHOLD = 'battery_threshold'
             mods['device_test.const'].battery_threshold = lambda entry: entry.options.get('battery_threshold', 20)
+            mods['device_test.const'].DEFAULT_GLOBAL_AGGREGATES = True
+            mods['device_test.const'].global_aggregates = lambda entry: entry.options.get('global_aggregates', True) is True
             mods['homeassistant.config_entries'].ConfigFlow = Flow
             mods['homeassistant.config_entries'].OptionsFlow = base
             mods['voluptuous'].Required = Required
@@ -61,3 +63,7 @@ class OptionsCompatTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result['data'], {'global_aggregates': True, 'battery_threshold': 20, 'future': 'keep'})
                 result = await flow.async_step_init({'global_aggregates': True, 'battery_threshold': 35})
                 self.assertEqual(result['data'], {'global_aggregates': True, 'battery_threshold': 35, 'future': 'keep'})
+                # An entry that never stored the choice (5.3) shows the new default.
+                legacy = module.DeviceHealthFlow.async_get_options_flow(types.SimpleNamespace(options={}))
+                fields = {key.name: key.default for key in (await legacy.async_step_init())['data_schema']}
+                self.assertEqual(fields, {'global_aggregates': True, 'battery_threshold': 20})

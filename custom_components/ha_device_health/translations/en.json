@@ -56,14 +56,14 @@
   "options": {
     "step": {
       "init": {
-        "title": "Global aggregates and Recorder",
-        "description": "Enabling publishes global Device Health counts and problem state as Home Assistant entities. Any user allowed to see those entities can see aggregates derived from all devices, even when they cannot access the source entities. Recorder may store their states and statistics. Turning this off stops publication; previously recorded data and statistics may remain until removed through Home Assistant Recorder. The card continues to respect source permissions. Also published: Devices with problems, Last refresh and a Refresh now button. The low battery threshold applies to the entities and to the refresh action.",
+        "title": "Device totals",
+        "description": "Device Health publishes its totals as Home Assistant entities, so you can use them in your own buttons and automations: Problem, Offline devices, Devices with low battery, Devices with problems, Last refresh and a Refresh now button. They hold counts only, never device names. Anyone who can see these entities sees the totals for all devices. Recorder may store their states and statistics. Turning this off removes the entities' current states; recorded data stays until Recorder removes it. The card always respects source permissions.",
         "data": {
-          "global_aggregates": "Publish global aggregates and Recorder statistics",
+          "global_aggregates": "Publish device totals as entities",
           "battery_threshold": "Low battery threshold (%)"
         },
         "data_description": {
-          "global_aggregates": "Also publishes Devices with problems, Last refresh and a Refresh now button.",
+          "global_aggregates": "On by default. Turn off to stop publishing the totals.",
           "battery_threshold": "A battery at or below this level counts as low in the entities and the refresh response. Default 20. The card has its own warning level in the card editor."
         }
       }

@@ -3,7 +3,7 @@
 No device or entity names, IDs, areas, addresses or user IDs leave Home
 Assistant through this file.
 """
-from .const import CONF_GLOBAL_AGGREGATES, DOMAIN, battery_threshold
+from .const import DOMAIN, battery_threshold, global_aggregates
 from .frontend import VERSION
 
 
@@ -25,7 +25,7 @@ async def async_get_config_entry_diagnostics(hass, entry):
     return {
         "version": VERSION,
         "options": {
-            "global_aggregates": entry.options.get(CONF_GLOBAL_AGGREGATES) is True,
+            "global_aggregates": global_aggregates(entry),
             "battery_threshold": battery_threshold(entry),
         },
         "aggregates": None if runtime is None else {

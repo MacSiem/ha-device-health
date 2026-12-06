@@ -51,7 +51,9 @@ async def access_snapshot(hass, connection):
             for operation in ops:
                 native = 'control' if operation == 'execute' else 'read'
                 ops[operation] = ops[operation] and user.permissions.access_all_entities(native)
-        result = {'status': 'active', 'revision': policy['revision'], 'features': features, 'can_manage': user.is_admin}
+        # Whether the device totals are published; lets the card explain an absent total.
+        result = {'status': 'active', 'revision': policy['revision'], 'features': features, 'can_manage': user.is_admin,
+                  'totals': data.get('platforms_loaded') is True}
         if user.is_admin:
             result['entry_id'] = entry_id
         return result

@@ -51,12 +51,13 @@ async def _setup(hass, *, aggregates=False):
 
 async def test_config_flow_needs_no_input_and_allows_one_entry(hass):
     entry = await _setup(hass)
-    assert entry.data == {} and entry.options == {}
+    # A new install stores the choice: the device totals are published out of the box.
+    assert entry.data == {} and entry.options == {CONF_GLOBAL_AGGREGATES: True}
     again = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
     assert again["type"] is FlowResultType.ABORT and again["reason"] == "already_configured"
     assert await _urls(hass) == [CARD_URL]
-    # Aggregates are opt-in: nothing is published out of the box.
-    assert not er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    assert len(er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)) == 6
+    assert hass.states.get("binary_sensor.device_health_problem") is not None
 
 
 async def test_opted_in_aggregates_have_translations_and_a_service_device(hass):
@@ -155,6 +156,7 @@ async def test_household_user_gets_no_admin_data(hass, hass_ws_client, hass_read
     await client.send_json_auto_id({"type": f"{DOMAIN}/access"})
     access = await client.receive_json()
     assert access["success"] and "entry_id" not in access["result"] and access["result"]["can_manage"] is False
+    assert access["result"]["totals"] is True
     for message in (
         {"type": f"{DOMAIN}/policy/get", "entry_id": entry.entry_id},
         {"type": f"{DOMAIN}/policy/set", "entry_id": entry.entry_id, "policy": {"schema": 1, "features": {}}, "revision": 0},

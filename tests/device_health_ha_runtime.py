@@ -53,8 +53,13 @@ async def main():
                 assert options['type'] == 'form', options
                 result = await request('POST', f"/api/config/config_entries/options/flow/{options['flow_id']}", json={'global_aggregates': enabled}, headers=headers)
                 assert result['type'] == 'create_entry', result
-            states = await request('GET', '/api/states', headers=headers)
-            assert not any(x['entity_id'].startswith(PUBLISHED) for x in states)
+            # New installs publish the device totals out of the box.
+            for _ in range(30):
+                states = await request('GET', '/api/states', headers=headers)
+                if sum(x['entity_id'].startswith(PUBLISHED) for x in states) == 6:
+                    break
+                await asyncio.sleep(1)
+            assert sum(x['entity_id'].startswith(PUBLISHED) for x in states) == 6, [x['entity_id'] for x in states if x['entity_id'].startswith(PUBLISHED)]
             await set_global(True)
             async with session.ws_connect(BASE + '/api/websocket') as ws:
                 await ws.receive_json()
@@ -86,7 +91,8 @@ async def main():
                 for _ in range(30):
                     states = (await command('get_states'))['result']
                     published = {x['entity_id']: x['state'] for x in states if x['entity_id'].startswith(PUBLISHED)}
-                    if len(published) == 6:
+                    # Saving the options reloads the entry; wait for the reloaded entities.
+                    if len(published) == 6 and 'unavailable' not in published.values():
                         break
                     await asyncio.sleep(1)
                 assert len(published) == 6, published
