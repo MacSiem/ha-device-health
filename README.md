@@ -103,7 +103,7 @@ The same card is delivered in two ways:
 
 - **Integration (recommended).** The integration serves the card itself, adds
   its dashboard resource for you and adds per-feature access settings and
-  optional entities for automations.
+  device totals as entities for your own buttons and automations.
 - **Dashboard card.** The card on its own, as in 4.3.x. Update it in HACS as
   usual; nothing else changes.
 
@@ -175,26 +175,30 @@ adresem z `type: module`, uruchom HA ponownie i odśwież przeglądarkę. Aby wr
 usuń integrację (usuwa tylko własny zasób), zainstaluj ponownie kartę Dashboard
 w HACS i odśwież przeglądarkę.
 
-### Optional entities for automations
+### Device totals as entities
 
-In the integration options an administrator can turn on **Publish global
-aggregates and Recorder statistics**. It is off by default. When on, Device
-Health publishes **Offline devices**, **Devices with low battery** and a
-**Problem** binary sensor on a Device Health service device. Anyone who can see
-these entities sees totals for all devices, including devices they cannot open
-themselves. Recorder keeps their history and statistics under its own retention
-and exclusion settings; turning the option off removes the live entities but not
-recorded history.
-It also publishes **Devices with problems** (offline or low battery, each
-device counted once), a diagnostic **Last refresh** timestamp and a **Refresh
-now** button.
+Out of the box the integration publishes its totals as entities you can use in
+your own buttons and automations, on a Device Health service device:
+**Problem** (binary sensor), **Offline devices**, **Devices with low battery**,
+**Devices with problems** (offline or low battery, each device counted once), a
+diagnostic **Last refresh** timestamp and a **Refresh now** button. They hold
+counts only, never device names or IDs. Anyone who can see these entities sees
+totals for all devices. Recorder keeps their history and statistics under its
+own retention and exclusion settings.
+
+An administrator can turn them off in the integration options with **Publish
+device totals as entities**; that removes the live entities but not recorded
+history. Upgrading from 5.3 keeps a choice you saved in the options. If you
+never saved the options, the totals are published after the upgrade.
 Their entity IDs are the same in every language: `sensor.device_health_offline`,
 `sensor.device_health_low_battery`, `sensor.device_health_problem_devices`,
 `sensor.device_health_last_refresh`, `binary_sensor.device_health_problem` and
 `button.device_health_refresh`.
 
 **Low battery threshold** (default 20 %) sets when a battery counts as low for
-these entities. The card keeps its own warning and critical thresholds.
+these entities. The card keeps its own warning and critical thresholds: a tile
+bound to a Device Health entity uses the integration threshold, while the
+card's own count uses `battery_warning`.
 
 Administrators and automations can call `ha_device_health.refresh` to
 recalculate the totals. With *Return response* it answers with counts only:
@@ -205,7 +209,7 @@ response_variable: health
 # health.offline, health.low_battery, health.problem_devices, health.problem
 ```
 
-Without published entities the service still answers an administrator but
+With the totals turned off the service still answers an administrator but
 creates no entities.
 
 ### Who can use which feature
@@ -240,7 +244,9 @@ tap_entity: binary_sensor.device_health_problem
 with the totals, for example "3 problems · 1 offline · 2 low batteries". The
 summary turns amber for low batteries and red for offline devices or critical
 batteries. The card counts only devices you can see in it; a card bound to a
-Device Health entity shows that entity's totals.
+Device Health entity shows that entity's totals. A user without access to the
+diagnostics sees the published totals; when an administrator turned them off,
+the card says "Totals off · Enable in Device Health options".
 
 The default heading and visual editor follow your Home Assistant language
 (English or Polish). Set `title` to keep your own heading in either language;
@@ -349,7 +355,7 @@ addresses or alert history from this implementation.
 
 The optional integration stores its feature access settings and a record of the
 dashboard resource it created in Home Assistant's private storage. Removing the
-integration deletes both; recorded history of the optional entities stays in
+integration deletes both; recorded history of the device total entities stays in
 Recorder until it expires or you purge it.
 
 Only an explicit administrator Create action saves the two native automations

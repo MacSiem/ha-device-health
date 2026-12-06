@@ -23,12 +23,19 @@
 
 - **Low battery threshold** option (default 20 %) for the integration
   entities.
-- New optional entities next to the existing ones: **Devices with problems**
+- Device totals are now published as entities by default, so you can use them
+  in your own buttons and automations: **Problem**, **Offline devices**,
+  **Devices with low battery** and the new **Devices with problems**
   (`sensor.device_health_problem_devices`), **Last refresh**
-  (`sensor.device_health_last_refresh`, diagnostic) and a **Refresh now**
-  button (`button.device_health_refresh`). They follow the same **Publish
-  global aggregates** option and stay off until an administrator turns it on.
-  Existing entity IDs and unique IDs do not change.
+  (`sensor.device_health_last_refresh`, diagnostic) and **Refresh now**
+  (`button.device_health_refresh`). They hold counts only, never device names
+  or IDs. Existing entity IDs and unique IDs do not change.
+- The option is now called **Publish device totals as entities** and an
+  administrator can still turn it off. A choice saved in 5.3 is kept. A 5.3
+  installation whose options were never saved publishes the totals after the
+  update.
+- A user without diagnostics access sees "Totals off · Enable in Device Health
+  options" on a small card when the totals are turned off.
 - New service `ha_device_health.refresh` for administrators and automations.
   It recalculates the totals and can return them as a response (counts only,
   never device names or IDs).
