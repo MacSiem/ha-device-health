@@ -81,7 +81,7 @@ class FrontendDeliveryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.frontend.async_register_card(self.hass), "resource")
         self.assertEqual(await self.frontend.async_register_card(self.hass), "resource")
         self.assertEqual(len(self.resources.items), 1)
-        self.assertEqual(self.resources.items[0]["url"], "/ha_device_health/ha-device-health.js?v=5.3.0")
+        self.assertEqual(self.resources.items[0]["url"], "/ha_device_health/ha-device-health.js?v=5.4.0")
         await self.frontend.async_unregister_card(self.hass)
         self.assertEqual(self.resources.items, [])
 

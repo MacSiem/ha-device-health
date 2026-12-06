@@ -1,5 +1,40 @@
 # Changelog — Device Health
 
+## 5.4.0 (Unreleased)
+
+### Card
+
+- New **button** size: one row with the number of devices that need attention,
+  for example "3 problems · 2 low batteries". It turns amber or red from the same
+  health model as the full card. The existing **tile** and **compact** sizes now
+  share the HA Tools layout: the tile has a fixed height and every size follows
+  the Sections grid.
+- `appearance: card | flat | pill` for the small sizes, plus hold and double-tap
+  actions.
+- By default a tap opens the full card in a dialog. `tap_target: more-info`
+  opens the Device Health entity you choose, or the **Problem** sensor when the
+  integration publishes it and you chose none.
+- The visual editor sets the size, appearance, tap action, area and the battery
+  warning and critical thresholds.
+- Cards without `variant` look and behave exactly as in 5.3. Existing
+  `compact: true` and `tap_target: inline | panel | path` settings keep working.
+
+### Integration
+
+- **Low battery threshold** option (default 20 %) for the integration
+  entities.
+- New optional entities next to the existing ones: **Devices with problems**
+  (`sensor.device_health_problem_devices`), **Last refresh**
+  (`sensor.device_health_last_refresh`, diagnostic) and a **Refresh now**
+  button (`button.device_health_refresh`). They follow the same **Publish
+  global aggregates** option and stay off until an administrator turns it on.
+  Existing entity IDs and unique IDs do not change.
+- New service `ha_device_health.refresh` for administrators and automations.
+  It recalculates the totals and can return them as a response (counts only,
+  never device names or IDs).
+- Diagnostics download with the options and current totals, without device
+  names or IDs.
+
 ## 5.3.0 (2026-12-06)
 
 Device Health is now also a Home Assistant integration that ships the same card.

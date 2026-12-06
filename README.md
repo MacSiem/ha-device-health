@@ -117,7 +117,7 @@ The same card is delivered in two ways:
    including a Sections view.
 
 On storage-mode dashboards the integration adds the resource
-`/ha_device_health/ha-device-health.js?v=5.3.0` once. If your resources are
+`/ha_device_health/ha-device-health.js?v=5.4.0` once. If your resources are
 managed in YAML, add that URL with `type: module` to `lovelace.resources`
 yourself, restart Home Assistant and refresh the browser. Never load two Device
 Health resources at the same time.
@@ -142,7 +142,7 @@ at any step.
    again. Refresh the browser and check your cards.
 
 If Repairs is unavailable, remove the old resource on the Resources screen and
-add exactly `/ha_device_health/ha-device-health.js?v=5.3.0` as a **JavaScript
+add exactly `/ha_device_health/ha-device-health.js?v=5.4.0` as a **JavaScript
 module**, then refresh the browser. For YAML-managed resources, replace the old
 Device Health entry in `lovelace.resources` with that URL and `type: module`,
 restart Home Assistant and refresh the browser. Keep all other entries. The
@@ -169,7 +169,7 @@ Karty i ich ustawienia nie są edytowane.
    zasób integracji. Odśwież przeglądarkę i sprawdź karty.
 
 Bez Napraw usuń stary wpis i dodaj w Zasobach jako **moduł JavaScript** dokładnie
-`/ha_device_health/ha-device-health.js?v=5.3.0`, po czym odśwież przeglądarkę.
+`/ha_device_health/ha-device-health.js?v=5.4.0`, po czym odśwież przeglądarkę.
 Dla zasobów YAML zastąp stary wpis Device Health w `lovelace.resources` tym
 adresem z `type: module`, uruchom HA ponownie i odśwież przeglądarkę. Aby wrócić,
 usuń integrację (usuwa tylko własny zasób), zainstaluj ponownie kartę Dashboard
@@ -185,8 +185,28 @@ these entities sees totals for all devices, including devices they cannot open
 themselves. Recorder keeps their history and statistics under its own retention
 and exclusion settings; turning the option off removes the live entities but not
 recorded history.
+It also publishes **Devices with problems** (offline or low battery, each
+device counted once), a diagnostic **Last refresh** timestamp and a **Refresh
+now** button.
 Their entity IDs are the same in every language: `sensor.device_health_offline`,
-`sensor.device_health_low_battery` and `binary_sensor.device_health_problem`.
+`sensor.device_health_low_battery`, `sensor.device_health_problem_devices`,
+`sensor.device_health_last_refresh`, `binary_sensor.device_health_problem` and
+`button.device_health_refresh`.
+
+**Low battery threshold** (default 20 %) sets when a battery counts as low for
+these entities. The card keeps its own warning and critical thresholds.
+
+Administrators and automations can call `ha_device_health.refresh` to
+recalculate the totals. With *Return response* it answers with counts only:
+
+```yaml
+action: ha_device_health.refresh
+response_variable: health
+# health.offline, health.low_battery, health.problem_devices, health.problem
+```
+
+Without published entities the service still answers an administrator but
+creates no entities.
 
 ### Who can use which feature
 
@@ -202,6 +222,25 @@ type: custom:ha-device-health
 ```
 
 That's it — no options are required.
+
+### Small sizes for dashboards
+
+Without `variant` the card shows the full diagnostics, as before. For a Sections
+dashboard you can choose a smaller size; tapping it opens the full card:
+
+```yaml
+type: custom:ha-device-health
+variant: button        # button | tile | compact | full
+appearance: pill       # card | flat | pill
+tap_target: more-info  # full | more-info | navigate
+tap_entity: binary_sensor.device_health_problem
+```
+
+`button` is one row with the summary; `tile` and `compact` add a second line
+with the totals, for example "3 problems · 1 offline · 2 low batteries". The
+summary turns amber for low batteries and red for offline devices or critical
+batteries. The card counts only devices you can see in it; a card bound to a
+Device Health entity shows that entity's totals.
 
 The default heading and visual editor follow your Home Assistant language
 (English or Polish). Set `title` to keep your own heading in either language;

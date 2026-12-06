@@ -19,7 +19,8 @@ class VersionConsistencyTest(unittest.TestCase):
         frontend = (COMPONENT / "frontend.py").read_text(encoding="utf-8")
         self.assertEqual(re.search(r'^VERSION = "([^"]+)"$', frontend, re.M).group(1), version)
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        first = re.search(r"^## (\S+) \((\d{4}-\d{2}-\d{2})\)$", changelog, re.M)
+        # "Unreleased" until the release commit dates the entry and the card banner.
+        first = re.search(r"^## (\S+) \((\d{4}-\d{2}-\d{2}|Unreleased)\)$", changelog, re.M)
         self.assertIsNotNone(first)
         self.assertEqual(first.group(1), version)
         for card in (ROOT / "ha-device-health.js", COMPONENT / "www/ha-device-health.js"):
