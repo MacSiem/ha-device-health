@@ -2,7 +2,7 @@
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigFlow, OptionsFlow
-from .const import CONF_GLOBAL_AGGREGATES, DOMAIN
+from .const import CONF_BATTERY_THRESHOLD, CONF_GLOBAL_AGGREGATES, DOMAIN, battery_threshold
 
 
 class DeviceHealthFlow(ConfigFlow, domain=DOMAIN):
@@ -30,11 +30,19 @@ class DeviceHealthOptionsFlow(OptionsFlow):
             return self.async_create_entry(title="", data={
                 **self._options_entry.options,
                 CONF_GLOBAL_AGGREGATES: user_input[CONF_GLOBAL_AGGREGATES],
+                CONF_BATTERY_THRESHOLD: user_input.get(CONF_BATTERY_THRESHOLD, battery_threshold(self._options_entry)),
             })
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema({vol.Required(
-                CONF_GLOBAL_AGGREGATES,
-                default=self._options_entry.options.get(CONF_GLOBAL_AGGREGATES) is True,
-            ): bool}),
+            data_schema=vol.Schema({
+                vol.Required(
+                    CONF_GLOBAL_AGGREGATES,
+                    default=self._options_entry.options.get(CONF_GLOBAL_AGGREGATES) is True,
+                ): bool,
+                # Low battery: level at or below this percentage (20 before 5.4).
+                vol.Required(
+                    CONF_BATTERY_THRESHOLD,
+                    default=battery_threshold(self._options_entry),
+                ): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),
+            }),
         )

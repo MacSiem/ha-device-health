@@ -1,10 +1,56 @@
-"""Native aggregate entities, updated on state and registry changes."""
+"""Native aggregate entities, computed once per relevant state or registry change."""
+from homeassistant.core import callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.entity import DeviceInfo
-from .const import DOMAIN, SIGNAL
+from homeassistant.util import dt as dt_util
+from .const import DOMAIN, SIGNAL, SIGNAL_VALUES, battery_threshold
 from .frontend import VERSION
-from .model import classify
+from .model import evaluate
+
+
+@callback
+def compute(hass, threshold):
+    """Return (offline, low_battery, problem_devices, problem) for all devices."""
+    registry = dr.async_get(hass)
+    # Older HA iterates device IDs; newer HA iterates device entries.
+    devices = (registry.async_get(item) if isinstance(item, str) else item
+               for item in registry.devices)
+    return evaluate(
+        {item.id: item for item in devices if item is not None},
+        {item.entity_id: item for item in er.async_get(hass).entities.values()},
+        {state.entity_id: state for state in hass.states.async_all()},
+        threshold,
+    )
+
+
+class AggregateRuntime:
+    """Shared values of the published aggregates; one computation per change."""
+
+    def __init__(self, hass, entry):
+        self.hass = hass
+        self.threshold = battery_threshold(entry)
+        self.values = (None, None, None, None)
+        self.last_refresh = None
+
+    @callback
+    def async_start(self):
+        self.async_refresh()
+        return async_dispatcher_connect(self.hass, SIGNAL, self._async_changed)
+
+    @callback
+    def _async_changed(self):
+        self.values = compute(self.hass, self.threshold)
+        async_dispatcher_send(self.hass, SIGNAL_VALUES)
+
+    @callback
+    def async_refresh(self):
+        """Full refresh: recompute, record the time and update every entity."""
+        self.values = compute(self.hass, self.threshold)
+        self.last_refresh = dt_util.utcnow()
+        async_dispatcher_send(self.hass, SIGNAL_VALUES)
+        return self.values
+
 
 class Aggregate:
     _attr_has_entity_name = True
@@ -23,17 +69,13 @@ class Aggregate:
             model="Device Health", sw_version=VERSION, entry_type=dr.DeviceEntryType.SERVICE,
         )
 
+    @property
+    def runtime(self):
+        return self.hass.data[DOMAIN][self._entry.entry_id]["runtime"]
+
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
-        self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL, self.async_write_ha_state))
+        self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_VALUES, self.async_write_ha_state))
 
     def values(self):
-        registry = dr.async_get(self.hass)
-        # Older HA iterates device IDs; newer HA iterates device entries.
-        devices = (registry.async_get(item) if isinstance(item, str) else item
-                   for item in registry.devices)
-        return classify(
-            {item.id: item for item in devices if item is not None},
-            {item.entity_id: item for item in er.async_get(self.hass).entities.values()},
-            {state.entity_id: state for state in self.hass.states.async_all()},
-        )
+        return self.runtime.values

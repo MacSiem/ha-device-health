@@ -44,3 +44,18 @@ def test_only_connectivity_trackers_and_batteries_can_change_aggregates():
     assert model.may_affect('sensor.remote', Obj(attributes={'unit_of_measurement': '%', 'device_class': 'battery'}))
     assert model.may_affect('binary_sensor.link', Obj(attributes={'device_class': 'connectivity'}))
     assert model.may_affect('device_tracker.phone', Obj(attributes={}))
+
+
+def test_devices_with_problems_count_each_device_once_and_follow_the_threshold():
+    devices = {'a': object(), 'b': object()}
+    entries = {'binary_sensor.a_link': Obj(device_id='a'), 'sensor.a_battery': Obj(device_id='a'), 'sensor.b_battery': Obj(device_id='b')}
+    states = {'binary_sensor.a_link': Obj(state='off', attributes={'device_class': 'connectivity'}),
+              'sensor.a_battery': Obj(state='10', attributes={'device_class': 'battery', 'unit_of_measurement': '%'}),
+              'sensor.b_battery': Obj(state='30', attributes={'device_class': 'battery', 'unit_of_measurement': '%'})}
+    assert model.evaluate(devices, entries, states) == (1, 1, 1, True)
+    assert model.evaluate(devices, entries, states, threshold=35) == (1, 2, 2, True)
+    assert model.classify(devices, entries, states, threshold=35) == (1, 2, True)
+    assert model.evaluate({}, {}, {}) == (None, None, None, None)
+    # Unknown connectivity with a low battery: at least one device has a problem.
+    assert model.evaluate({}, {}, {'sensor.x_battery': states['sensor.a_battery']}) == (None, 1, 1, True)
+    assert model.evaluate({}, {}, {'sensor.x_battery': states['sensor.b_battery']}) == (None, 0, None, None)

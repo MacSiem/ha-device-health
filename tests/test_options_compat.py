@@ -38,10 +38,15 @@ class OptionsCompatTest(unittest.IsolatedAsyncioTestCase):
             mods['device_test'].__path__ = []
             mods['device_test.const'].DOMAIN = 'ha_device_health'
             mods['device_test.const'].CONF_GLOBAL_AGGREGATES = 'global_aggregates'
+            mods['device_test.const'].CONF_BATTERY_THRESHOLD = 'battery_threshold'
+            mods['device_test.const'].battery_threshold = lambda entry: entry.options.get('battery_threshold', 20)
             mods['homeassistant.config_entries'].ConfigFlow = Flow
             mods['homeassistant.config_entries'].OptionsFlow = base
             mods['voluptuous'].Required = Required
             mods['voluptuous'].Schema = lambda schema: schema
+            mods['voluptuous'].All = lambda *validators: validators
+            mods['voluptuous'].Coerce = lambda kind: kind
+            mods['voluptuous'].Range = lambda **bounds: bounds
             spec = importlib.util.spec_from_file_location('device_test.config_flow', ROOT / 'custom_components/ha_device_health/config_flow.py')
             module = importlib.util.module_from_spec(spec)
             with patch.dict(sys.modules, mods):
@@ -50,6 +55,9 @@ class OptionsCompatTest(unittest.IsolatedAsyncioTestCase):
                 flow = module.DeviceHealthFlow.async_get_options_flow(entry)
                 form = await flow.async_step_init()
                 self.assertEqual(form['type'], 'form')
-                self.assertFalse(next(iter(form['data_schema'])).default)
+                fields = {key.name: key.default for key in form['data_schema']}
+                self.assertEqual(fields, {'global_aggregates': False, 'battery_threshold': 20})
                 result = await flow.async_step_init({'global_aggregates': True})
-                self.assertEqual(result['data'], {'global_aggregates': True, 'future': 'keep'})
+                self.assertEqual(result['data'], {'global_aggregates': True, 'battery_threshold': 20, 'future': 'keep'})
+                result = await flow.async_step_init({'global_aggregates': True, 'battery_threshold': 35})
+                self.assertEqual(result['data'], {'global_aggregates': True, 'battery_threshold': 35, 'future': 'keep'})

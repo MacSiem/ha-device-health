@@ -1,24 +1,59 @@
 """Device Health lifecycle."""
 import logging
 
+import voluptuous as vol
+
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_STATE_CHANGED
-from homeassistant.core import callback
+from homeassistant.core import SupportsResponse, callback
+from homeassistant.exceptions import ServiceValidationError, Unauthorized, UnknownUser
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import config_validation as cv
-from .const import CONF_GLOBAL_AGGREGATES, DOMAIN, SIGNAL
+from homeassistant.util import dt as dt_util
+from .const import AGGREGATE_KEYS, CONF_GLOBAL_AGGREGATES, DOMAIN, SERVICE_REFRESH, SIGNAL, battery_threshold
 from .model import may_affect
-from . import frontend, websocket_api
+from . import frontend, native, websocket_api
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
-PLATFORMS = ["sensor", "binary_sensor"]
+PLATFORMS = ["sensor", "binary_sensor", "button"]
 _LOGGER = logging.getLogger(__name__)
 
 async def async_setup(hass, config):
     hass.data.setdefault(DOMAIN, {})
     websocket_api.register(hass)
+
+    async def refresh(call):
+        """Recompute the aggregates; administrators and automations only.
+
+        The response holds counts only, never device names or IDs. Entities are
+        updated only when the administrator published global aggregates.
+        """
+        # Same check as HA's admin services; HA 2025.2 admin services cannot return a response.
+        if call.context.user_id:
+            user = await hass.auth.async_get_user(call.context.user_id)
+            if user is None:
+                raise UnknownUser(context=call.context)
+            if not user.is_admin:
+                raise Unauthorized(context=call.context)
+        entry = next((item for item in hass.config_entries.async_entries(DOMAIN)
+                      if item.state is ConfigEntryState.LOADED and item.entry_id in hass.data[DOMAIN]), None)
+        if entry is None:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="not_loaded")
+        runtime = hass.data[DOMAIN][entry.entry_id].get("runtime")
+        threshold = battery_threshold(entry)
+        values = runtime.async_refresh() if runtime else native.compute(hass, threshold)
+        offline, low_battery, problem_devices, problem = values
+        return {
+            "offline": offline, "low_battery": low_battery, "problem_devices": problem_devices,
+            "problem": problem, "battery_threshold": threshold, "published": runtime is not None,
+            "refreshed_at": (runtime.last_refresh if runtime else dt_util.utcnow()).isoformat(),
+        }
+
+    hass.services.async_register(DOMAIN, SERVICE_REFRESH, refresh, schema=vol.Schema({}),
+                                 supports_response=SupportsResponse.OPTIONAL)
     return True
 
 async def async_setup_entry(hass, entry):
@@ -51,14 +86,16 @@ async def async_setup_entry(hass, entry):
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     hass.data[DOMAIN][entry.entry_id]["platforms_loaded"] = entry.options.get(CONF_GLOBAL_AGGREGATES) is True
     if hass.data[DOMAIN][entry.entry_id]["platforms_loaded"]:
+        runtime = native.AggregateRuntime(hass, entry)
+        hass.data[DOMAIN][entry.entry_id]["runtime"] = runtime
+        entry.async_on_unload(runtime.async_start())
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     else:
         # Clear any current states left by an older release; retain registry IDs
         # and Recorder history so a later opt-in uses the same unique IDs.
         for entity in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id):
             if entity.platform == DOMAIN and entity.unique_id in {
-                f"{entry.entry_id}_offline", f"{entry.entry_id}_low_battery",
-                f"{entry.entry_id}_problem",
+                f"{entry.entry_id}_{key}" for key in AGGREGATE_KEYS
             }:
                 hass.states.async_remove(entity.entity_id)
     async_dispatcher_send(hass, websocket_api.ACCESS_SIGNAL)

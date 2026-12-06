@@ -18,7 +18,8 @@ def may_affect(entity_id, state):
     return _battery_candidate(entity_id, state.attributes)
 
 
-def classify(devices, entries, states, threshold=20):
+def evaluate(devices, entries, states, threshold=20):
+    """Return (offline, low_battery, problem_devices, problem); None means unknown."""
     connections = {device_id: [] for device_id in devices}
     batteries = {}
     for entity_id, state in states.items():
@@ -46,8 +47,20 @@ def classify(devices, entries, states, threshold=20):
         # no proven physical identity and are intentionally counted individually.
         key = device_id if device_id in connections else entity_id
         batteries[key] = min(level, batteries.get(key, level))
-    measured = [links for links in connections.values() if links]
-    offline = sum(not any(links) for links in measured) if measured else None
-    low = sum(level <= threshold for level in batteries.values()) if batteries else None
-    problem = True if (offline and offline > 0) or (low and low > 0) else (False if offline is not None and low is not None else None)
+    measured = any(connections.values())
+    offline_ids = {device_id for device_id, links in connections.items() if links and not any(links)}
+    low_keys = {key for key, level in batteries.items() if level <= threshold}
+    offline = len(offline_ids) if measured else None
+    low = len(low_keys) if batteries else None
+    known = offline is not None and low is not None
+    problem = True if offline or low else (False if known else None)
+    # A device that is offline and has a low battery is one device with problems.
+    count = len(offline_ids | low_keys)
+    problem_devices = count if count or known else None
+    return offline, low, problem_devices, problem
+
+
+def classify(devices, entries, states, threshold=20):
+    """Return (offline, low_battery, problem) as published since 5.3."""
+    offline, low, _, problem = evaluate(devices, entries, states, threshold)
     return offline, low, problem

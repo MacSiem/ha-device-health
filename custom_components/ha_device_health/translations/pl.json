@@ -17,11 +17,22 @@
       },
       "low_battery": {
         "name": "Urządzenia z niską baterią"
+      },
+      "problem_devices": {
+        "name": "Urządzenia z problemami"
+      },
+      "last_refresh": {
+        "name": "Ostatnie odświeżenie"
       }
     },
     "binary_sensor": {
       "problem": {
         "name": "Problem"
+      }
+    },
+    "button": {
+      "refresh": {
+        "name": "Odśwież teraz"
       }
     }
   },
@@ -46,11 +57,27 @@
     "step": {
       "init": {
         "title": "Globalne agregaty i Recorder",
-        "description": "Włączenie publikuje globalne liczniki i stan problemu Device Health jako encje Home Assistant. Każdy użytkownik mający dostęp do tych encji może zobaczyć agregaty ze wszystkich urządzeń, także bez dostępu do encji źródłowych. Recorder może zapisywać ich stany i statystyki. Wyłączenie zatrzymuje publikację; wcześniej zapisane dane i statystyki mogą pozostać do usunięcia przez Recorder Home Assistant. Karta nadal respektuje uprawnienia do źródeł.",
+        "description": "Włączenie publikuje globalne liczniki i stan problemu Device Health jako encje Home Assistant. Każdy użytkownik mający dostęp do tych encji może zobaczyć agregaty ze wszystkich urządzeń, także bez dostępu do encji źródłowych. Recorder może zapisywać ich stany i statystyki. Wyłączenie zatrzymuje publikację; wcześniej zapisane dane i statystyki mogą pozostać do usunięcia przez Recorder Home Assistant. Karta nadal respektuje uprawnienia do źródeł. Publikowane są też: Urządzenia z problemami, Ostatnie odświeżenie i przycisk Odśwież teraz. Próg niskiej baterii dotyczy encji i akcji odświeżenia.",
         "data": {
-          "global_aggregates": "Publikuj globalne agregaty i statystyki Recorder"
+          "global_aggregates": "Publikuj globalne agregaty i statystyki Recorder",
+          "battery_threshold": "Próg niskiej baterii (%)"
+        },
+        "data_description": {
+          "global_aggregates": "Publikuje też Urządzenia z problemami, Ostatnie odświeżenie i przycisk Odśwież teraz.",
+          "battery_threshold": "Bateria na tym poziomie lub niższym liczy się jako niska w encjach i w odpowiedzi odświeżenia. Domyślnie 20. Karta ma własny próg ostrzeżenia w edytorze karty."
         }
       }
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Odśwież",
+      "description": "Przelicza teraz sumy Device Health i zwraca liczniki (urządzenia offline, niskie baterie, urządzenia z problemami). Tylko administratorzy. Encje są aktualizowane, gdy globalne agregaty są publikowane."
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "Device Health nie jest skonfigurowane albo nie jest załadowane."
     }
   }
 }

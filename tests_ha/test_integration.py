@@ -62,7 +62,10 @@ async def test_config_flow_needs_no_input_and_allows_one_entry(hass):
 async def test_opted_in_aggregates_have_translations_and_a_service_device(hass):
     entry = await _setup(hass, aggregates=True)
     entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
-    assert sorted(item.translation_key for item in entities) == ["low_battery", "offline", "problem"]
+    assert sorted(item.translation_key for item in entities) == [
+        "last_refresh", "low_battery", "offline", "problem", "problem_devices", "refresh"]
+    assert sorted(item.unique_id for item in entities) == sorted(
+        f"{entry.entry_id}_{key}" for key in ("last_refresh", "low_battery", "offline", "problem", "problem_devices", "refresh"))
     device_ids = {item.device_id for item in entities}
     assert len(device_ids) == 1 and None not in device_ids
     device = dr.async_get(hass).async_get(device_ids.pop())
@@ -127,13 +130,13 @@ async def test_unload_and_remove_delete_only_own_resource_and_data(hass, hass_st
 async def test_unrelated_state_changes_do_not_recompute_aggregates(hass):
     entry = await _setup(hass, aggregates=True)
     calls = []
-    original = native.classify
+    original = native.evaluate
 
     def counting(*args, **kwargs):
         calls.append(args)
         return original(*args, **kwargs)
 
-    with patch.object(native, "classify", counting):
+    with patch.object(native, "evaluate", counting):
         for value in range(20):
             hass.states.async_set("sensor.kitchen_power", str(value), {"unit_of_measurement": "W", "device_class": "power"})
             hass.states.async_set("sensor.kitchen_humidity", str(40 + value), {"unit_of_measurement": "%", "device_class": "humidity"})
@@ -171,8 +174,11 @@ async def test_aggregate_entity_ids_do_not_depend_on_language(hass):
     entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
     assert sorted(item.entity_id for item in entities) == [
         "binary_sensor.device_health_problem",
+        "button.device_health_refresh",
+        "sensor.device_health_last_refresh",
         "sensor.device_health_low_battery",
         "sensor.device_health_offline",
+        "sensor.device_health_problem_devices",
     ]
-    for entity_id in ("sensor.device_health_low_battery", "sensor.device_health_offline"):
+    for entity_id in ("sensor.device_health_low_battery", "sensor.device_health_offline", "sensor.device_health_problem_devices"):
         assert "unit_of_measurement" not in hass.states.get(entity_id).attributes

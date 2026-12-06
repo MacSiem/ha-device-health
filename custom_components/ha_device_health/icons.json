@@ -1,0 +1,28 @@
+{
+  "entity": {
+    "sensor": {
+      "offline": {
+        "default": "mdi:lan-disconnect"
+      },
+      "low_battery": {
+        "default": "mdi:battery-alert-variant-outline"
+      },
+      "problem_devices": {
+        "default": "mdi:alert-circle-outline"
+      },
+      "last_refresh": {
+        "default": "mdi:clock-check-outline"
+      }
+    },
+    "button": {
+      "refresh": {
+        "default": "mdi:refresh"
+      }
+    }
+  },
+  "services": {
+    "refresh": {
+      "service": "mdi:refresh"
+    }
+  }
+}

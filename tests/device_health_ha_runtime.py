@@ -12,6 +12,9 @@ import time
 import aiohttp
 
 BASE = 'http://127.0.0.1:8123'
+PUBLISHED = ('sensor.device_health_', 'binary_sensor.device_health_', 'button.device_health_')
+AGGREGATES = {'sensor.device_health_offline', 'sensor.device_health_low_battery',
+              'sensor.device_health_problem_devices', 'binary_sensor.device_health_problem'}
 CLIENT = BASE + '/'
 
 async def main():
@@ -51,7 +54,7 @@ async def main():
                 result = await request('POST', f"/api/config/config_entries/options/flow/{options['flow_id']}", json={'global_aggregates': enabled}, headers=headers)
                 assert result['type'] == 'create_entry', result
             states = await request('GET', '/api/states', headers=headers)
-            assert not any(x['entity_id'].startswith(('sensor.device_health_', 'binary_sensor.device_health_')) for x in states)
+            assert not any(x['entity_id'].startswith(PUBLISHED) for x in states)
             await set_global(True)
             async with session.ws_connect(BASE + '/api/websocket') as ws:
                 await ws.receive_json()
@@ -82,13 +85,15 @@ async def main():
                 assert served == Path('/source/integration/www/ha-device-health.js').read_bytes()
                 for _ in range(30):
                     states = (await command('get_states'))['result']
-                    found = {x['entity_id']: x['state'] for x in states if x['entity_id'].startswith(('sensor.device_health_', 'binary_sensor.device_health_'))}
-                    if len(found) == 3:
+                    published = {x['entity_id']: x['state'] for x in states if x['entity_id'].startswith(PUBLISHED)}
+                    if len(published) == 6:
                         break
                     await asyncio.sleep(1)
-                assert len(found) == 3, found
-                assert all(value == 'unknown' for value in found.values()), found
-                original_ids = set(found)
+                assert len(published) == 6, published
+                found = {key: value for key, value in published.items() if key in AGGREGATES}
+                assert set(found) == AGGREGATES and all(value == 'unknown' for value in found.values()), found
+                assert published['sensor.device_health_last_refresh'] not in ('unknown', 'unavailable'), published
+                original_ids = set(published)
                 await set_global(False)
                 for _ in range(30):
                     states = (await command('get_states'))['result']
@@ -137,15 +142,22 @@ async def main():
                 async def aggregates(expected):
                     for _ in range(20):
                         states = (await command('get_states'))['result']
-                        found = {x['entity_id']: x['state'] for x in states if x['entity_id'].startswith(('sensor.device_health_', 'binary_sensor.device_health_'))}
+                        found = {x['entity_id']: x['state'] for x in states if x['entity_id'] in AGGREGATES}
                         if sorted(found.values()) == sorted(expected):
                             return
                         await asyncio.sleep(.25)
                     raise AssertionError(f'aggregate states: {found} expected {expected}')
-                await aggregates(['0', '0', 'off'])
+                await aggregates(['0', '0', '0', 'off'])
                 await request('POST', '/api/states/' + fixture_data['link'], headers=headers, json={'state': 'off', 'attributes': {'device_class': 'connectivity'}}, expected=200)
                 await request('POST', '/api/states/' + fixture_data['battery'], headers=headers, json={'state': '10', 'attributes': {'device_class': 'battery', 'unit_of_measurement': '%'}}, expected=200)
-                await aggregates(['1', '1', 'on'])
+                await aggregates(['1', '1', '1', 'on'])
+                refreshed = await command('call_service', domain='ha_device_health', service='refresh', service_data={}, return_response=True)
+                assert refreshed['success'], refreshed
+                response = refreshed['result']['response']
+                assert {key: response[key] for key in ('offline', 'low_battery', 'problem_devices', 'problem', 'published')} == {
+                    'offline': 1, 'low_battery': 1, 'problem_devices': 1, 'problem': True, 'published': True}, response
+                pressed = await command('call_service', domain='button', service='press', service_data={'entity_id': 'button.device_health_refresh'})
+                assert pressed['success'], pressed
                 async def role(token_name):
                     child = await session.ws_connect(BASE + '/api/websocket')
                     await child.receive_json()
@@ -192,7 +204,10 @@ async def main():
                     assert event['event'] == {'changed': True}, event
                     revoked = await child_command(ordinary, {'id': 6, 'type': 'ha_device_health/access'})
                     assert revoked['result']['features']['diagnostics']['read'] is False, revoked
-                print('PASS: config, native unknown/zero/positive, admin/ordinary/restricted WS, native entity filter, denial, subscription, revoke, revision/conflict and reload', flush=True)
+                    for child in (ordinary, restricted):
+                        denied = await child_command(child, {'id': 20, 'type': 'call_service', 'domain': 'ha_device_health', 'service': 'refresh', 'service_data': {}, 'return_response': True})
+                        assert not denied['success'] and 'Unauthorized' in denied['error']['message'], denied
+                print('PASS: config, native unknown/zero/positive, refresh service and button, refresh denied to non-admins, admin/ordinary/restricted WS, native entity filter, denial, subscription, revoke, revision/conflict and reload', flush=True)
     finally:
         process.terminate()
         try:
