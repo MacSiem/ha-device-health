@@ -2005,6 +2005,11 @@ function dhSummary(hass, config = {}, data = null) {
   const title = typeof config?.title === 'number' ? String(config.title) : typeof config?.title === 'string' ? config.title.trim() : '';
   const name = title || (pl ? 'Zdrowie Urządzeń' : 'Device Health');
   const model = data || dhEntitySnapshot(hass);
+  if (!model?.available && model?.totalsOff) {
+    // Read-only explanation; only an administrator can change the option.
+    return {icon:'mdi:counter', name, value:pl ? 'Sumy wyłączone' : 'Totals off',
+      secondary:pl ? 'Włącz w opcjach Device Health' : 'Enable in Device Health options', state:'idle', actions:[]};
+  }
   if (!model?.available) {
     const value = model?.pending ? (pl ? 'Wczytywanie…' : 'Loading…') : model?.denied ? (pl ? 'Brak dostępu do diagnostyki' : 'No diagnostics access') : (pl ? 'Dane niedostępne' : 'Data unavailable');
     return {icon:'mdi:devices', name, value, secondary:'', state:'idle', actions:[]};
@@ -2713,7 +2718,7 @@ class HADeviceHealth extends HTMLElement {
       if (changed) {
         if (this._canAccess('diagnostics', 'visible') && this._canAccess('diagnostics', 'read')) this._loadRegistries();
         this._render();
-      }
+      } else if (oldAccess?.totals !== access.totals && this._isSmall()) this._render();
       return true;
     } catch (_) {
       if (epoch === this._accessEpoch && this._sameReadSession(session, this._readSession())) {
@@ -4151,7 +4156,10 @@ class HADeviceHealth extends HTMLElement {
     const fallback = bound ? this._smallModel() : null;
     if (fallback) return fallback;
     const denied = ['error','ready'].includes(this._accessMode) && !(this._canAccess('diagnostics', 'visible') && this._canAccess('diagnostics', 'read'));
-    return {available:false, denied, pending:!denied && (this._accessMode === 'pending' || this._registryStatus !== 'ready')};
+    // Without diagnostics access only the published totals remain; the
+    // integration (5.4+) reports when they are turned off.
+    const totalsOff = denied && this._accessMode === 'ready' && this._access?.totals === false;
+    return {available:false, denied, totalsOff, pending:!denied && (this._accessMode === 'pending' || this._registryStatus !== 'ready')};
   }
 
   _smallEntitySignature() {

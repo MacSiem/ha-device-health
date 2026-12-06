@@ -156,6 +156,41 @@ for (const source of SOURCES) {
     } finally { dom.window.close(); }
   });
 
+  test(`${source}: without diagnostics and with the totals turned off the card explains it, read-only`, async () => {
+    for (const [language, value, secondary] of [['en', 'Totals off', 'Enable in Device Health options'], ['pl', 'Sumy wyłączone', 'Włącz w opcjach Device Health']]) {
+      const dom = load(source);
+      try {
+        const calls = [];
+        let totals = false;
+        const card = dom.window.document.createElement('ha-device-health');
+        card.setConfig({ variant: 'tile' });
+        dom.window.document.body.append(card);
+        const hass = {
+          language, user: { id: 'member', is_admin: false }, states: {}, entities: {},
+          config: { components: ['ha_device_health'], version: '2026.11.3' },
+          connection: { connected: true, addEventListener() {}, removeEventListener() {}, subscribeMessage: async () => () => {}, subscribeEvents: async () => () => {} },
+          async callWS(message) {
+            calls.push(message.type);
+            if (message.type === 'ha_device_health/access') return { status: 'active', revision: 0, can_manage: false, totals, features: { diagnostics: { visible: false, read: false }, history: { visible: false, read: false }, actions: { visible: false, read: false, execute: false } } };
+            throw new Error('unexpected ' + message.type);
+          },
+        };
+        card.hass = hass;
+        await flush();
+        const root = card.shadowRoot;
+        assert.equal(root.querySelector('.hat-l-value').textContent, value);
+        assert.equal(root.querySelector('.hat-l-secondary').textContent, secondary);
+        assert.equal(root.querySelector('.hat-l').dataset.state, 'idle');
+        assert.equal(root.querySelectorAll('button:not([data-hat-open]), input, select').length, 0, 'read-only: no controls');
+        assert.ok(calls.every(type => type === 'ha_device_health/access'), JSON.stringify(calls));
+        // Once the totals are published again, the reason disappears.
+        totals = true;
+        await card._refreshAccess();
+        assert.notEqual(root.querySelector('.hat-l-value').textContent, value);
+      } finally { dom.window.close(); }
+    }
+  });
+
   test(`${source}: a card bound to a Device Health entity shows and opens that entity`, () => {
     const states = { ...FLEET.states, ...AGGREGATES };
     const bound = cardWith(source, { variant: 'tile', tap_target: 'more-info', tap_entity: 'sensor.device_health_problem_devices' }, { ...FLEET, states });
