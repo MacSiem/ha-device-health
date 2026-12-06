@@ -1942,6 +1942,94 @@ dialog[data-ha-tools-placement]{box-sizing:border-box;width:min(640px,calc(100vw
 
 // END Device Health dashboard placement helper
 
+// Card sizes (button / tile / compact / full) from the shared layout module.
+// No `variant` keeps the full card exactly as before; tile, compact and the
+// legacy `compact: true` use the shared small layout and open the full card in a dialog.
+const LAYOUT = createCardLayoutV1();
+const DH_TAG = 'ha-device-health';
+const DH_DOMAIN = 'ha_device_health';
+const DH_LAYOUT = {
+  tabs: ['devices','batteries','network','alerts'], defaultTab: 'devices',
+  tabLabels: {devices:{en:'Devices',pl:'Urządzenia'}, batteries:{en:'Batteries',pl:'Baterie'}, network:{en:'Network',pl:'Sieć'}, alerts:{en:'Alerts',pl:'Alerty'}},
+  // Keys read before 5.4 never start throwing; the card keeps its own handling of them.
+  lenientKeys: ['title','variant','compact','tabs','default_tab','tap_target','area_id','show_help','show_support','battery_warning','battery_critical','offline_alert_minutes'],
+  // 5.3 editor value for "open the full card in place".
+  tapAliases: {inline:'full'},
+  fullGrid: {columns:12, min_rows:3, min_columns:6}, fullCardSize:6, compactCardSize:3,
+  summary: (hass, config) => dhSummary(hass, config, null),
+};
+const DH_NUMBER_DEFAULTS = {battery_warning:30, battery_critical:10, offline_alert_minutes:60};
+// An unknown `variant` fell back to the 5.3 layout (full, or compact for compact: true).
+const dhLayoutInput = config => config && typeof config === 'object' && config.variant !== undefined && !LAYOUT.VARIANTS.includes(config.variant) ? Object.fromEntries(Object.entries(config).filter(([key]) => key !== 'variant')) : config;
+const dhPl = hass => String(hass?.language || hass?.locale?.language || '').startsWith('pl');
+function dhCount(count, pl, forms) {
+  let rule = 'other';
+  try { rule = new Intl.PluralRules(pl ? 'pl' : 'en').select(count); } catch (_) { rule = count === 1 ? 'one' : 'other'; }
+  return `${count} ${forms[rule] ?? forms.other}`;
+}
+
+// Published aggregate entities (integration option "global aggregates").
+// The entity IDs are the same in every language; the registry finds renamed ones.
+const DH_ENTITY_KEYS = {offline:'sensor', low_battery:'sensor', problem_devices:'sensor', problem:'binary_sensor'};
+function dhEntityIds(hass) {
+  const ids = {};
+  for (const item of Object.values(hass?.entities || {})) {
+    const domain = DH_ENTITY_KEYS[item?.translation_key];
+    if (item?.platform === DH_DOMAIN && domain && typeof item.entity_id === 'string' && item.entity_id.startsWith(domain + '.')) ids[item.translation_key] = item.entity_id;
+  }
+  for (const [key, domain] of Object.entries(DH_ENTITY_KEYS)) if (!ids[key] && hass?.states?.[`${domain}.device_health_${key}`]) ids[key] = `${domain}.device_health_${key}`;
+  return ids;
+}
+const dhIsAggregateEntity = (hass, entityId) => typeof entityId === 'string' && Object.values(dhEntityIds(hass)).includes(entityId);
+// Totals from the entities only: no registry or administrator reads.
+function dhEntitySnapshot(hass) {
+  const ids = dhEntityIds(hass), states = hass?.states || {};
+  const count = key => {
+    const value = states[ids[key]]?.state;
+    if (typeof value !== 'string' || !value.trim()) return null;
+    const number = Number(value);
+    return Number.isInteger(number) && number >= 0 ? number : null;
+  };
+  const offline = count('offline'), low = count('low_battery'), problem = states[ids.problem]?.state;
+  let problems = count('problem_devices');
+  if (problems === null && problem === 'off') problems = 0;
+  // 5.3 published no device count; offline plus low batteries is the closest total.
+  if (problems === null && offline !== null && low !== null) problems = offline + low;
+  if (problems === null && offline === null && low === null) return {available:false};
+  return {available:true, source:'entities', problems, offline, low, critical:false, uncertain:false, devices:null};
+}
+// One summary for the button, tile and compact sizes. `data` is the card's own
+// device model; without it the published entities are used.
+function dhSummary(hass, config = {}, data = null) {
+  const pl = dhPl(hass);
+  const title = typeof config?.title === 'number' ? String(config.title) : typeof config?.title === 'string' ? config.title.trim() : '';
+  const name = title || (pl ? 'Zdrowie Urządzeń' : 'Device Health');
+  const model = data || dhEntitySnapshot(hass);
+  if (!model?.available) {
+    const value = model?.pending ? (pl ? 'Wczytywanie…' : 'Loading…') : model?.denied ? (pl ? 'Brak dostępu do diagnostyki' : 'No diagnostics access') : (pl ? 'Dane niedostępne' : 'Data unavailable');
+    return {icon:'mdi:devices', name, value, secondary:'', state:'idle', actions:[]};
+  }
+  const {problems, offline, low} = model;
+  if (problems === null || problems === undefined) return {icon:'mdi:devices', name, value:pl ? 'Stan nieznany' : 'State unknown', secondary:'', state:'idle', actions:[]};
+  if (problems > 0) {
+    const parts = [];
+    if (offline > 0) parts.push(`${offline} offline`);
+    if (low > 0) parts.push(dhCount(low, pl, pl ? {one:'niska bateria', few:'niskie baterie', many:'niskich baterii', other:'niskiej baterii'} : {one:'low battery', other:'low batteries'}));
+    const error = offline > 0 || model.critical === true;
+    return {icon:error ? 'mdi:alert-circle-outline' : 'mdi:battery-alert-variant-outline', name,
+      value:dhCount(problems, pl, pl ? {one:'problem', few:'problemy', many:'problemów', other:'problemu'} : {one:'problem', other:'problems'}),
+      secondary:parts.join(' · '), state:error ? 'error' : 'warn', actions:[]};
+  }
+  if (model.uncertain) return {icon:'mdi:devices', name, value:pl ? 'Brak wykrytych problemów' : 'No problems found', secondary:pl ? 'Część stanów nieznana' : 'Some states unknown', state:'idle', actions:[]};
+  const devices = Number.isInteger(model.devices) && model.devices > 0 ? dhCount(model.devices, pl, pl ? {one:'urządzenie', few:'urządzenia', many:'urządzeń', other:'urządzenia'} : {one:'device', other:'devices'}) : '';
+  return {icon:'mdi:devices', name, value:pl ? 'Brak problemów' : 'No problems', secondary:devices, state:'ok', actions:[]};
+}
+// Consumer styles for the small sizes: tinted warning and error backgrounds
+// like the owner's dashboard buttons.
+const DH_SMALL_CSS = `:host{display:block;block-size:100%;font-family:var(--ha-font-family-body,var(--paper-font-body1_-_font-family,inherit))}
+[data-dh-small]{block-size:100%}
+.hat-l[data-state=warn]:not([style*="--hat-l-accent"]),.hat-l[data-state=error]:not([style*="--hat-l-accent"]){background:color-mix(in srgb,var(--hat-l-state) 22%,var(--hat-l-bg))}`;
+
 class HADeviceHealth extends HTMLElement {
   constructor() {
     super();
@@ -2300,8 +2388,11 @@ class HADeviceHealth extends HTMLElement {
   }
 
   setConfig(config) {
+    // New 5.4 keys are validated first, so an invalid one leaves the card unchanged.
+    const layout = LAYOUT.normalizeCardLayoutConfig(dhLayoutInput(config), DH_LAYOUT);
+    this._raw = config;
+    this._layout = layout;
     this._lovelaceConfigured = true;
-    this._simpleExpanded = false;
     this._config = {
       ...HADeviceHealth.getStubConfig(),
       variant: "full",
@@ -2310,7 +2401,7 @@ class HADeviceHealth extends HTMLElement {
     for (const [key, fallback] of Object.entries(HADeviceHealth.getStubConfig())) {
       if (typeof fallback === 'number') this._config[key] = this._getConfigNumber(key, fallback);
     }
-    if (!['tile','compact','full'].includes(config.variant)) this._config.variant=config.compact===true?'compact':'full';
+    this._config.variant = layout.variant || 'full';
     this._areaFilter = typeof config.area_id === 'string' ? config.area_id : '';
     if (this._historyDevice && (this._historyDevice === '@area' ? !this._areaFilter : !this._inArea(this._deviceArea(this._historyDevice)))) { this._historyDevice=''; this._cancelDeviceHistory('not_checked',true); }
     const availableTabs = this._visibleTabs();
@@ -2416,6 +2507,7 @@ class HADeviceHealth extends HTMLElement {
     }
     this._registrySession = registrySession;
     this._hass = hass;
+    if (this._fullDialog?.isConnected) this._fullDialog.hass = hass; else this._fullDialog = null;
     this._placementGuardV53?.observe(hass);
     this._dashboardPlacementV53?.update();
     if (hass?.user?.is_admin !== true) this.shadowRoot.querySelector('[data-device-dashboard-footer]')?.remove();
@@ -2439,6 +2531,11 @@ class HADeviceHealth extends HTMLElement {
     // Rendered scalars also detect an in-place update of HA's user object.
     if (displayProfileChanged || historyContextChanged || registrySessionChanged || backgroundIdentityChanged || this._renderedLang !== this._lang || this._renderedIsAdmin !== (hass?.user?.is_admin === true) || this._renderedAreas !== hass?.areas) {
       this._render();
+    }
+    // Small sizes may show the published entities, which the hash below can miss.
+    if (this._isSmall()) {
+      const signature = this._smallEntitySignature();
+      if (signature !== this._smallSignature) { this._smallSignature = signature; this._render(); }
     }
     // Check if relevant state actually changed
     const newHash = this._computeStateHash();
@@ -4022,34 +4119,100 @@ class HADeviceHealth extends HTMLElement {
     }
   }
 
-  _renderSimple() {
-    const pl = this._hass?.language?.startsWith('pl'), devices = this._getDevices().filter(d=>this._inArea(this._deviceArea(d.id))), batteries = this._getBatteryDevices().filter(b=>this._inArea(this._entityArea(b.id)));
-    const known = this._registryStatus === 'ready' || this._deviceRegistry.size > 0;
+  _isSmall() { return ['button','tile','compact'].includes(this._layout?.variant); }
+
+  // The card's own device model (registries, card thresholds and area), or null
+  // while diagnostics are not readable or the registries are not loaded yet.
+  _smallModel() {
+    if (!this._canAccess('diagnostics', 'visible') || !this._canAccess('diagnostics', 'read')) return null;
+    if (this._registryStatus !== 'ready' && !this._deviceRegistry.size) return null;
+    const devices = this._getDevices().filter(d=>this._inArea(this._deviceArea(d.id)));
+    const batteries = this._getBatteryDevices().filter(b=>this._inArea(this._entityArea(b.id)));
     const offline = devices.filter(device => device.status === 'offline');
     const lowByDevice = new Map();
     for (const battery of batteries.filter(b => b.level <= this._config.battery_warning)) {
       const id=this._entityRegistry.get(battery.id)?.device_id || battery.id;
       if (!lowByDevice.has(id) || lowByDevice.get(id).level > battery.level) lowByDevice.set(id,battery);
     }
-    const low = [...lowByDevice.values()];
-    const uncertain = devices.some(device => ['unknown','unavailable'].includes(device.status));
-    const problems = [...offline.map(d => ({name:d.name, detail:`${pl ? 'offline od' : 'offline since'} ${d.offlineSince ? this._calculateUptime(d.offlineSince) : (pl?'nieznane':'unknown')}`})), ...low.map(b => ({name:b.name, detail:`${pl ? 'bateria' : 'battery'} ${b.level}% · ${pl?'próg':'threshold'} ${this._config.battery_warning}%`}))];
-    const status = known ? `${offline.length} offline · ${low.length} ${pl ? 'baterie' : 'batteries'}` : (pl ? 'Dane niedostępne' : 'Data unavailable');
-    this._renderedLang = this._lang; this._renderedIsAdmin = this._hass.user?.is_admin === true; this._renderedAreas=this._hass?.areas; this._lastRenderTime=Date.now();
-    this.shadowRoot.innerHTML = `<style>:host{display:block;min-width:0;container-type:inline-size;color:var(--primary-text-color);font-size:14px}.simple{box-sizing:border-box;min-width:0;padding:16px;background:var(--ha-card-background,var(--card-background-color));border:1px solid var(--divider-color);border-radius:var(--ha-card-border-radius,12px)}.simple-header{display:flex;align-items:center;gap:12px}.simple-header strong{flex:1}.simple-header ha-icon{color:var(--primary-color);flex:none}.simple-open{min-height:44px;padding:8px 14px;background:transparent;color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:8px}.simple ul{padding-left:20px;margin:8px 0}.simple li{overflow-wrap:anywhere}@container (max-width: 260px){.simple{padding:10px}.simple-header{flex-wrap:wrap;gap:6px}.simple-header strong{min-width:0;overflow-wrap:anywhere}.simple-open{max-width:100%;white-space:normal}}</style><div class="simple"><div class="simple-header"><ha-icon icon="mdi:devices" aria-hidden="true"></ha-icon><strong>${_esc(this._config.title ?? this._t('deviceHealth'))}<br><span>${_esc(status)}</span></strong><button type="button" class="simple-open">${pl?'Pokaż':'Show'}</button></div>${this._config.variant === 'compact' ? `<ul>${problems.slice(0,2).map(p=>`<li>${_esc(p.name)} · ${_esc(p.detail)}</li>`).join('')}</ul>${known && !problems.length ? (uncertain ? (pl?'Niektóre stany są nieznane.':'Some states are unknown.') : devices.length ? (pl?'Wszystkie urządzenia działają.':'All devices are working.') : (pl?'Nie znaleziono urządzeń.':'No devices found.')) : problems.length > 2 ? `+ ${problems.length-2}` : ''}` : ''}</div>`;
-    this.shadowRoot.querySelector('.simple-open').addEventListener('click',()=>{const target=this._config.tap_target;if(typeof target==='string' && target.startsWith('/') && !target.startsWith('//') && this._hass?.panels?.[target.slice(1).split(/[/?#]/)[0]]){history.pushState(null,'',target);window.dispatchEvent(new Event('location-changed'));return;}this._simpleExpanded=true;this._render();this.shadowRoot.querySelector('.simple-close')?.focus();});
+    const problems = new Set([...offline.map(device => device.id), ...lowByDevice.keys()]).size;
+    return {available:true, source:'card', problems, offline:offline.length, low:lowByDevice.size,
+      critical:[...lowByDevice.values()].some(battery => battery.level <= this._config.battery_critical),
+      uncertain:devices.some(device => ['unknown','unavailable'].includes(device.status)), devices:devices.length};
+  }
+
+  // A card bound to a Device Health entity shows that entity's totals, so the
+  // tile and its more-info dialog agree; otherwise the card's own model wins.
+  _smallData() {
+    const bound = dhIsAggregateEntity(this._hass, this._layout?.tap_entity);
+    const model = bound ? null : this._smallModel();
+    if (model) return model;
+    const entities = dhEntitySnapshot(this._hass);
+    if (entities.available) return entities;
+    const fallback = bound ? this._smallModel() : null;
+    if (fallback) return fallback;
+    const denied = ['error','ready'].includes(this._accessMode) && !(this._canAccess('diagnostics', 'visible') && this._canAccess('diagnostics', 'read'));
+    return {available:false, denied, pending:!denied && (this._accessMode === 'pending' || this._registryStatus !== 'ready')};
+  }
+
+  _smallEntitySignature() {
+    const states = this._hass?.states || {};
+    return Object.values(dhEntityIds(this._hass)).map(id => `${id}=${states[id]?.state}`).join('|');
+  }
+
+  // `tap_target: more-info` without tap_entity opens the Device Health problem entity.
+  _smallLayout() {
+    if (this._layout?.tap_entity) return this._layout;
+    const ids = dhEntityIds(this._hass);
+    return {...this._layout, tap_entity:ids.problem || ids.problem_devices || null};
+  }
+
+  _openFullDialog() {
+    const title = dhSummary(this._hass, this._config, {available:false}).name;
+    this._fullDialog = LAYOUT.openFullCardDialog(this, DH_TAG, LAYOUT.fullConfigFor(this._raw), {hass:this._hass, title, language:this._hass?.language});
+    return true;
+  }
+
+  _smallGesture(which) {
+    const descriptor = LAYOUT.tapAction(this._smallLayout(), which);
+    if (descriptor.kind === 'open-full') return this._openFullDialog();
+    // As in 5.3, a path opens only a known panel or dashboard; otherwise the full card.
+    if (descriptor.kind === 'navigate' && !this._hass?.panels?.[descriptor.path.slice(1).split(/[/?#]/)[0]]) return this._openFullDialog();
+    return LAYOUT.fireTapAction(this, descriptor, null);
+  }
+
+  _renderSmall() {
+    const root = this.shadowRoot;
+    this._renderedLang = this._lang; this._renderedIsAdmin = this._hass?.user?.is_admin === true; this._renderedAreas = this._hass?.areas; this._lastRenderTime = Date.now();
+    this._domBuilt = false;
+    if (this._renderedMode !== 'small' || !root.querySelector('[data-dh-small]')) {
+      this._unbindSmall?.(); this._unbindSmall = null;
+      root.innerHTML = `<style>${LAYOUT.layoutCss}${DH_SMALL_CSS}</style><div data-dh-small></div>`;
+      this._renderedMode = 'small'; this._lastSmallHtml = null;
+    }
+    const host = root.querySelector('[data-dh-small]');
+    const html = LAYOUT.renderSummary(this._layout, dhSummary(this._hass, this._config, this._smallData()), _esc);
+    if (html === this._lastSmallHtml) return;
+    const focused = root.activeElement?.hasAttribute?.('data-hat-open');
+    this._unbindSmall?.();
+    this._lastSmallHtml = html; host.innerHTML = html;
+    const open = host.querySelector('[data-hat-open]');
+    const gesture = which => LAYOUT.tapAction(this._smallLayout(), which).kind !== 'none' ? () => this._smallGesture(which) : undefined;
+    this._unbindSmall = open ? LAYOUT.bindCardActions(open, {tap:() => this._smallGesture('tap'), hold:gesture('hold'), doubleTap:gesture('double_tap')}) : null;
+    if (focused) open?.focus({preventScroll:true});
   }
 
   // inPlace (background refresh): when only the active tab's content changed,
   // replace just that region and skip the DOM write when nothing changed.
   _render(inPlace = false) {
     if (!this._hass) return;
+    if (this._isSmall()) { this._dashboardPlacementV53?.close(); this._renderSmall(); return; }
+    if (this._renderedMode === 'small') { this._unbindSmall?.(); this._unbindSmall = null; this._lastSmallHtml = null; this._domBuilt = false; }
+    this._renderedMode = 'full';
     if (!this._canAccess('diagnostics', 'visible') || !this._canAccess('diagnostics', 'read')) {
       this._dashboardPlacementV53?.close();
       this._renderAccessOnly();
       return;
     }
-    if (["tile", "compact"].includes(this._config.variant) && !this._simpleExpanded) { this._dashboardPlacementV53?.close(); this._renderSimple(); return; }
     const familyFocus = _rememberFamilyFocus(this);
     const recordFocus = _rememberFamilyRecords(this);
     this._syncHistoryContext();
@@ -4875,7 +5038,7 @@ class HADeviceHealth extends HTMLElement {
 
     let html = `
       <div class="card">
-        <div class="card-header">${_esc(this._config.title ?? this._t('deviceHealth'))}${this._simpleExpanded ? `<button type="button" class="simple-close">${this._lang==='pl'?'Wróć':'Back'}</button>` : ''}</div>
+        ${this._layout?.show_header === false ? '' : `<div class="card-header">${_esc(this._config.title ?? this._t('deviceHealth'))}</div>`}
         ${this._renderAccessManagement()}
         <div class="tabs">
           ${this._visibleTabs().map(tab=>`<button class="tab-btn ${this._activeTab===tab?'active':''}" data-tab="${tab}">${this._t(tab)}</button>`).join('')}
@@ -5585,7 +5748,6 @@ ${_FAMILY_RECORD_CSS}
         }
       }
     });
-    this.shadowRoot.querySelector('.simple-close')?.addEventListener('click',()=>{this._simpleExpanded=false;this._render();});
     const registryRetry = this.shadowRoot.querySelector('.registry-retry');
     if (registryRetry) registryRetry.addEventListener('click', () => this._loadRegistries(true));
     // The tab bar survives in-place refreshes; bind each button only once.
@@ -5891,8 +6053,8 @@ ${_FAMILY_RECORD_CSS}
     return element;
   }
 
-  getCardSize() { return this._config.variant === "tile" ? 1 : this._config.variant === "compact" ? 3 : 6; }
-  getGridOptions() { return this._config.variant === "tile" ? { columns: 6, min_rows: 1, min_columns: 3 } : { columns: 12, min_rows: this._config.variant === "compact" ? 2 : 3, min_columns: 6 }; }
+  getCardSize() { return LAYOUT.cardSize(this._layout || {variant:null}, DH_LAYOUT); }
+  getGridOptions() { return LAYOUT.cardGridOptions(this._layout || {variant:null}, DH_LAYOUT); }
 
   static getStubConfig() {
     return {
@@ -5958,8 +6120,11 @@ ${_FAMILY_RECORD_CSS}
   }
 }
 
-if (!customElements.get('ha-device-health')) customElements.define("ha-device-health", HADeviceHealth);
+LAYOUT.registerCardOnce(window, 'ha-device-health', HADeviceHealth, { type: 'ha-device-health', name: 'Device Health', description: 'Monitor device health, battery levels and connectivity', preview: false });
 
+// Visual editor: Home Assistant's own form with the shared layout schema and
+// the Device Health thresholds. Saved YAML keeps only values that differ from
+// the defaults, so an untouched card stays as short as before.
 class HaDeviceHealthEditor extends HTMLElement {
   constructor() {
     super();
@@ -5967,92 +6132,90 @@ class HaDeviceHealthEditor extends HTMLElement {
     this._config = {};
   }
   setConfig(config) {
-    this._config = { ...config };
+    this._config = { ...(config || {}) };
     this._render();
   }
   set hass(hass) {
+    const previous = this._hass;
     this._hass = hass;
-    const lang = hass?.language?.startsWith('pl') ? 'pl' : 'en';
-    if (lang !== this._renderedLanguage || hass?.areas !== this._renderedAreas || Boolean(hass?.panels?.['ha-device-health']) !== this._renderedPanel) this._render();
+    if (!previous || previous.language !== hass?.language || previous.areas !== hass?.areas) this._render();
+    else if (this._form) this._form.hass = hass;
   }
-  _dispatch() {
-    this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: this._config }, bubbles: true, composed: true }));
+  _language() { return dhPl(this._hass) || (!this._hass?.language && String(navigator.language || '').startsWith('pl')) ? 'pl' : 'en'; }
+  // Area choices come from this Home Assistant; "No area" is the 5.3 value __none__.
+  _spec(language) {
+    const areas = Object.values(this._hass?.areas || {}).filter(area => area && typeof area.area_id === 'string')
+      .sort((a, b) => String(a.name).localeCompare(String(b.name), language));
+    return {...DH_LAYOUT, scope:{area_id:{selector:'select', options:[{value:'__none__', label:{en:'No area', pl:'Bez obszaru'}}, ...areas.map(area => ({value:area.area_id, label:String(area.name ?? area.area_id)}))]}}};
+  }
+  _schema(language) {
+    const percent = {number:{min:0, max:100, step:1, mode:'box', unit_of_measurement:'%'}};
+    const schema = LAYOUT.editorSchema(this._spec(language), {language, config:this._config});
+    const content = schema.find(item => item.name === 'content_group');
+    content.schema.splice(1, 0, {name:'battery_warning', selector:percent}, {name:'battery_critical', selector:percent},
+      {name:'offline_alert_minutes', selector:{number:{min:0, step:1, mode:'box', unit_of_measurement:'min'}}});
+    return schema;
+  }
+  // Defaults are shown as values so fields start in their real state;
+  // _changed removes them again before saving.
+  _formData() {
+    let normalized = {};
+    try { normalized = LAYOUT.normalizeCardLayoutConfig(dhLayoutInput(this._config), DH_LAYOUT); } catch (_) { /* The form still shows the raw values. */ }
+    const data = { ...this._config };
+    for (const key of ['show_header','show_help','show_support','show_icon','show_name','show_state','appearance','accent','tabs','default_tab']) if (data[key] === undefined && normalized[key] !== undefined) data[key] = normalized[key];
+    for (const key of ['tap_target','hold_action','double_tap_action']) if (data[key] === undefined && typeof normalized[key] === 'string') data[key] = normalized[key];
+    // 5.3 values: 'inline' opened the full card, a path opened that panel.
+    if (data.tap_target === 'inline') data.tap_target = 'full';
+    else if (typeof data.tap_target === 'string' && data.tap_target.startsWith('/')) { data.navigation_path = data.tap_target; data.tap_target = 'navigate'; }
+    for (const [key, fallback] of Object.entries(DH_NUMBER_DEFAULTS)) {
+      const value = data[key] === undefined || data[key] === '' ? fallback : Number(data[key]);
+      data[key] = Number.isFinite(value) && value >= 0 ? value : fallback;
+    }
+    return data;
+  }
+  _changed(value) {
+    const config = LAYOUT.mergeEditorValue(this._config, value, this._spec(this._language()));
+    for (const [key, fallback] of Object.entries(DH_NUMBER_DEFAULTS)) {
+      const number = value[key] === undefined || value[key] === null || value[key] === '' ? NaN : Number(value[key]);
+      if (Number.isFinite(number) && number >= 0 && number !== fallback) config[key] = number;
+      else delete config[key];
+    }
+    return config;
   }
   _render() {
-    const lang = this._hass?.language?.startsWith('pl') ? 'pl' : 'en';
-    const labels = HADeviceHealth._translations[lang];
-    const active = this.shadowRoot.activeElement;
-    const focus = active?.tagName === 'INPUT' ? {
-      id: active.id, start: active.selectionStart, end: active.selectionEnd,
-      direction: active.selectionDirection,
-    } : null;
-    this.shadowRoot.innerHTML = `
-      <style>${_FAMILY_CONTROL_CSS}
-            :host { display:block; padding:16px; }
-            h3 { margin:0 0 16px; font-size:15px; font-weight:600; color:var(--bento-text, var(--primary-text-color,#1e293b)); }
-            input { outline:none; transition:border-color .2s; }
-            input:focus { border-color:var(--bento-primary, var(--primary-color,#3b82f6)); }
-        </style>
-      <h3>${_esc(labels.deviceHealth)}</h3>
-            <div style="margin-bottom:12px;">
-              <label for="cf_title" style="display:block;font-weight:500;margin-bottom:4px;font-size:13px;">${_esc(labels.editorTitle)}</label>
-              <input type="text" id="cf_title" value="${_esc(this._config?.title ?? '')}" placeholder="${_esc(labels.deviceHealth)}"
-                style="width:100%;padding:8px 12px;border:1px solid var(--divider-color,#e2e8f0);border-radius:8px;background:var(--card-background-color,#fff);color:var(--primary-text-color,#1e293b);font-size:14px;box-sizing:border-box;">
-            </div>
-            <div style="margin-bottom:12px;">
-              <label for="cf_battery_warning" style="display:block;font-weight:500;margin-bottom:4px;font-size:13px;">${_esc(labels.editorBatteryWarning)}</label>
-              <input type="text" id="cf_battery_warning" value="${_esc(this._config?.battery_warning ?? '30')}"
-                style="width:100%;padding:8px 12px;border:1px solid var(--divider-color,#e2e8f0);border-radius:8px;background:var(--card-background-color,#fff);color:var(--primary-text-color,#1e293b);font-size:14px;box-sizing:border-box;">
-            </div>
-            <div style="margin-bottom:12px;">
-              <label for="cf_battery_critical" style="display:block;font-weight:500;margin-bottom:4px;font-size:13px;">${_esc(labels.editorBatteryCritical)}</label>
-              <input type="text" id="cf_battery_critical" value="${_esc(this._config?.battery_critical ?? '10')}"
-                style="width:100%;padding:8px 12px;border:1px solid var(--divider-color,#e2e8f0);border-radius:8px;background:var(--card-background-color,#fff);color:var(--primary-text-color,#1e293b);font-size:14px;box-sizing:border-box;">
-            </div>
-      <label for="cf_variant">${lang==='pl'?'Wariant':'Variant'}</label><select id="cf_variant">${['full','compact','tile'].map(v=>`<option value="${v}" ${(this._config.variant || 'full')===v?'selected':''}>${v}</option>`).join('')}</select>
-      <label for="cf_default_tab">${lang==='pl'?'Domyślna zakładka':'Default tab'}</label><select id="cf_default_tab">${['devices','batteries','network','alerts'].map(v=>`<option value="${v}" ${(this._config.default_tab || 'devices')===v?'selected':''}>${_esc(labels[v])}</option>`).join('')}</select>
-      <label for="cf_tap_target">${lang==='pl'?'Otwórz pełną diagnostykę':'Open full diagnostics'}</label><select id="cf_tap_target"><option value="inline">${lang==='pl'?'W karcie':'In card'}</option>${this._hass?.panels?.['ha-device-health'] || this._config.tap_target === '/ha-device-health' ? `<option value="/ha-device-health">${lang==='pl'?'Panel Device Health':'Device Health panel'}</option>` : ''}</select>
-      <label for="cf_area_id">${lang==='pl'?'Obszar':'Area'}</label><select id="cf_area_id"><option value="">${lang==='pl'?'Wszystkie':'All'}</option><option value="__none__">${lang==='pl'?'Bez obszaru':'No area'}</option>${Object.values(this._hass?.areas || {}).map(a=>`<option value="${_esc(a.area_id)}" ${this._config.area_id===a.area_id?'selected':''}>${_esc(a.name)}</option>`).join('')}</select>
-      <label for="cf_show_help">${lang==='pl'?'Pokaż pomoc':'Show help'}</label><input type="checkbox" id="cf_show_help" ${this._config.show_help===false?'':'checked'}>
-      <label for="cf_show_support">${lang==='pl'?'Pokaż wsparcie':'Show support'}</label><input type="checkbox" id="cf_show_support" ${this._config.show_support===false?'':'checked'}>
-      <fieldset><legend>${lang==='pl'?'Widoczne zakładki':'Visible tabs'}</legend>${['devices','batteries','network','alerts'].map(tab=>`<label for="cf_tab_${tab}">${_esc(labels[tab])}</label><input type="checkbox" id="cf_tab_${tab}" data-tab-option="${tab}" ${!Array.isArray(this._config.tabs)||this._config.tabs.includes(tab)?'checked':''}>`).join('')}</fieldset>
-    `;
-        for (const key of ['variant','default_tab','tap_target','area_id']) this.shadowRoot.getElementById(`cf_${key}`).addEventListener('change',e=>{this._config={...this._config,[key]:e.target.value};this._dispatch();});
-        this.shadowRoot.getElementById('cf_area_id').value=this._config.area_id || '';
-        this.shadowRoot.getElementById('cf_tap_target').value=this._config.tap_target === '/ha-device-health' ? '/ha-device-health' : 'inline';
-        for (const key of ['show_help','show_support']) this.shadowRoot.getElementById(`cf_${key}`).addEventListener('change',e=>{this._config={...this._config,[key]:e.target.checked};this._dispatch();});
-        this.shadowRoot.querySelectorAll('[data-tab-option]').forEach(box=>box.addEventListener('change',()=>{const tabs=[...this.shadowRoot.querySelectorAll('[data-tab-option]:checked')].map(x=>x.dataset.tabOption);if(!tabs.length){box.checked=true;return;}this._config={...this._config,tabs};this._dispatch();}));
-        this._renderedAreas=this._hass?.areas;
-        this._renderedPanel=Boolean(this._hass?.panels?.['ha-device-health']);
-        this._renderedLanguage = lang;
-        const f_title = this.shadowRoot.querySelector('#cf_title');
-        if (f_title) f_title.addEventListener('input', (e) => {
-          this._config = { ...this._config, title: e.target.value };
-          this._dispatch();
-        });
-        const f_battery_warning = this.shadowRoot.querySelector('#cf_battery_warning');
-        if (f_battery_warning) f_battery_warning.addEventListener('input', (e) => {
-          this._config = { ...this._config, battery_warning: e.target.value };
-          this._dispatch();
-        });
-        const f_battery_critical = this.shadowRoot.querySelector('#cf_battery_critical');
-        if (f_battery_critical) f_battery_critical.addEventListener('input', (e) => {
-          this._config = { ...this._config, battery_critical: e.target.value };
-          this._dispatch();
-        });
-        if (focus) {
-          const input = this.shadowRoot.getElementById(focus.id);
-          if (input) {
-            input.focus();
-            input.setSelectionRange(focus.start, focus.end, focus.direction);
-          }
-        }
+    const language = this._language();
+    let form = this.shadowRoot.querySelector('ha-form');
+    if (!form) {
+      this.shadowRoot.innerHTML = '<style>:host{display:block}</style>';
+      form = document.createElement('ha-form');
+      form.addEventListener('value-changed', event => {
+        event.stopPropagation();
+        const config = this._changed(event.detail?.value || {});
+        this._config = config;
+        this._render();
+        this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: { ...config } }, bubbles: true, composed: true }));
+      });
+      this.shadowRoot.append(form);
+      this._form = form;
+    }
+    const labels = HADeviceHealth._translations[language];
+    const names = { ...LAYOUT.editorLabels(language), area_id: language === 'pl' ? 'Obszar' : 'Area',
+      battery_warning: labels.editorBatteryWarning, battery_critical: labels.editorBatteryCritical,
+      offline_alert_minutes: language === 'pl' ? 'Alert niedostępności po (min)' : 'Offline alert after (min)' };
+    const helpers = language === 'pl'
+      ? { battery_warning: 'Karta liczy baterię jako niską na tym poziomie lub niżej. Encje integracji mają własny próg w opcjach integracji (domyślnie 20).',
+        tap_entity: 'Puste: encja problemu Device Health.', area_id: 'Puste: wszystkie obszary.' }
+      : { battery_warning: 'The card counts a battery as low at or below this level. The integration entities use their own threshold in the integration options (default 20).',
+        tap_entity: 'Empty: the Device Health problem entity.', area_id: 'Empty: all areas.' };
+    form.hass = this._hass;
+    form.data = this._formData();
+    form.schema = this._schema(language);
+    form.computeLabel = item => names[item.name] ?? item.name;
+    form.computeHelper = item => helpers[item.name];
   }
   connectedCallback() { this._render(); }
 }
-if (!customElements.get('ha-device-health-editor')) { customElements.define('ha-device-health-editor', HaDeviceHealthEditor); }
+LAYOUT.registerCardOnce(window, 'ha-device-health-editor', HaDeviceHealthEditor, null);
 
 })();
 
-window.customCards = window.customCards || [];
-if (!window.customCards.some(c => c && c.type === 'ha-device-health')) window.customCards.push({ type: 'ha-device-health', name: 'Device Health', description: 'Monitor device health, battery levels and connectivity', preview: false });

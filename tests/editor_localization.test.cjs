@@ -10,35 +10,32 @@ function fixture() {
   return dom;
 }
 
-test('editor ordinary locale changes labels while retaining authored draft, caret and config events', () => {
+test('editor locale changes relabel the form without rewriting the authored config or emitting events', () => {
   const dom = fixture();
   try {
     const editor = dom.window.document.createElement('ha-device-health-editor');
-    editor.setConfig({ title: 'My authored title', battery_warning: 0, battery_critical: 2, show_support: false });
+    editor.setConfig({ title: 'Draft <img> {id} $&', battery_warning: 0, battery_critical: 2, show_support: false });
     dom.window.document.body.append(editor);
     const events = [];
     editor.addEventListener('config-changed', event => events.push(JSON.stringify(event.detail.config)));
     editor.hass = { language: 'en' };
-    const input = editor.shadowRoot.querySelector('#cf_title');
-    input.focus(); input.value = 'Draft <img> {id} $&';
-    input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-    input.setSelectionRange(2, 7, 'backward');
+    const form = editor.shadowRoot.querySelector('ha-form');
     const config = JSON.stringify(editor._config);
+    assert.equal(form.computeLabel({ name: 'title' }), 'Title');
+    assert.equal(form.computeLabel({ name: 'battery_warning' }), 'Battery warning %');
     editor.hass = { language: 'pl' };
-    assert.deepEqual(Array.from(editor.shadowRoot.querySelectorAll('label'), x => x.textContent), ['Tytuł', 'Ostrzeżenie baterii (%)', 'Krytyczny poziom baterii (%)', 'Wariant', 'Domyślna zakładka', 'Otwórz pełną diagnostykę', 'Obszar', 'Pokaż pomoc', 'Pokaż wsparcie', 'Urządzenia', 'Baterie', 'Sieć', 'Alerty']);
-    const retained = editor.shadowRoot.querySelector('#cf_title');
-    assert.equal(retained.value, 'Draft <img> {id} $&');
-    assert.equal(editor.shadowRoot.activeElement, retained);
-    assert.deepEqual([retained.selectionStart, retained.selectionEnd, retained.selectionDirection], [2, 7, 'backward']);
-    assert.equal(editor.shadowRoot.querySelector('#cf_battery_warning').value, '0');
+    assert.equal(editor.shadowRoot.querySelector('ha-form'), form, 'the form element is kept');
+    assert.deepEqual(['title', 'battery_warning', 'battery_critical', 'variant', 'default_tab', 'tap_target', 'area_id', 'show_help', 'show_support', 'tabs'].map(name => form.computeLabel({ name })),
+      ['Tytuł', 'Ostrzeżenie baterii (%)', 'Krytyczny poziom baterii (%)', 'Rozmiar karty', 'Pierwsza zakładka', 'Akcja dotknięcia', 'Obszar', 'Pokaż pomoc', 'Pokaż wsparcie (administrator)', 'Widoczne zakładki']);
+    assert.equal(form.data.title, 'Draft <img> {id} $&');
+    assert.equal(form.data.battery_warning, 0);
     assert.equal(JSON.stringify(editor._config), config);
-    assert.equal(events.length, 1);
+    assert.equal(events.length, 0);
     assert.equal(editor.shadowRoot.querySelector('img'), null);
-    for (const label of editor.shadowRoot.querySelectorAll('label')) assert.ok(editor.shadowRoot.querySelector('#' + label.htmlFor));
     editor.hass = { language: 'en' };
-    assert.equal(editor.shadowRoot.querySelector('label').textContent, 'Title');
+    assert.equal(form.computeLabel({ name: 'title' }), 'Title');
     assert.equal(JSON.stringify(editor._config), config);
-    assert.equal(events.length, 1);
+    assert.equal(events.length, 0);
   } finally { dom.window.close(); }
 });
 
@@ -50,9 +47,9 @@ test('unconfigured panel and fresh stub follow HA locale without rewriting expli
     card.hass = { language: 'pl', states: {} };
     assert.equal(card.shadowRoot.querySelector('.card-header').textContent, 'Zdrowie Urządzeń');
     card.setConfig(card.constructor.getStubConfig());
-    assert.match(card.shadowRoot.querySelector('.simple-header strong').textContent, /Zdrowie Urządzeń/);
+    assert.equal(card.shadowRoot.querySelector('.hat-l-name').textContent, 'Zdrowie Urządzeń');
     card.hass = { language: 'en', states: {} };
-    assert.match(card.shadowRoot.querySelector('.simple-header strong').textContent, /Device Health/);
+    assert.equal(card.shadowRoot.querySelector('.hat-l-name').textContent, 'Device Health');
     card.setConfig({ title: 'Device Health' });
     card.hass = { language: 'pl', states: {} };
     assert.equal(card.shadowRoot.querySelector('.card-header').textContent, 'Device Health');
@@ -62,16 +59,15 @@ test('unconfigured panel and fresh stub follow HA locale without rewriting expli
   } finally { dom.window.close(); }
 });
 
-test('editor initializes Polish labels and empty title placeholder without inserting a translated config value', () => {
+test('editor initializes Polish labels and an empty title without inserting a translated config value', () => {
   const dom = fixture();
   try {
     const editor = dom.window.document.createElement('ha-device-health-editor');
     editor.hass = { language: 'pl' }; editor.setConfig({ battery_warning: 30 });
     dom.window.document.body.append(editor);
-    const input = editor.shadowRoot.querySelector('#cf_title');
-    assert.equal(input.value, '');
-    assert.equal(input.placeholder, 'Zdrowie Urządzeń');
+    const form = editor.shadowRoot.querySelector('ha-form');
+    assert.equal(form.data.title, undefined);
+    assert.equal(form.computeLabel({ name: 'title' }), 'Tytuł');
     assert.equal(Object.hasOwn(editor._config, 'title'), false);
-    assert.equal(editor.shadowRoot.querySelector('h3').textContent, 'Zdrowie Urządzeń');
   } finally { dom.window.close(); }
 });
