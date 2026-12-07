@@ -11,9 +11,10 @@ const { resolve } = require('node:path');
 const { JSDOM } = require('jsdom');
 
 const NOW = Date.parse('2026-12-01T10:00:00.000Z');
-// 5.4.0 reads the v2 key; 5.4.1 reads v3 (new notice). Dismiss both: the
-// notice has its own tests.
-const MIGRATION_DISMISSED = ['ha-device-health-migration-notice-v2-dismissed', 'ha-device-health-migration-notice-v3-dismissed'];
+// 5.4.0 reads the v2 key; 5.4.1 reads v3 (new notice) and, without the
+// integration (these scenarios), the card-only key. Dismiss all: the notices
+// have their own tests (migration_notice.test.cjs).
+const MIGRATION_DISMISSED = ['ha-device-health-migration-notice-v2-dismissed', 'ha-device-health-migration-notice-v3-dismissed', 'ha-device-health-card-only-notice-v1-dismissed'];
 
 const at = minutesAgo => new Date(NOW - minutesAgo * 60000).toISOString();
 const state = (id, value, attributes = {}, minutesAgo = 30) => ({ entity_id: id, state: value, attributes,

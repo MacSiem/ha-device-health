@@ -1,10 +1,11 @@
 'use strict';
-// HACS Dashboard → Integration notice. 5.4.1: administrators only, with the
-// integration installed, and only while a copy of the card still loads from
-// outside the integration (a HACS Dashboard resource, a manual /local copy or a
-// wrapper that loads one). It links to the README steps that remove that copy;
-// the close button sits in the notice's top corner and the dismissal is remembered.
-// Before 5.4.1 the notice was shown to administrators WITHOUT the integration.
+// HACS Dashboard → Integration notices, administrators only. 5.4.1: with the
+// integration installed, the double-load notice shows while a copy of the card
+// still loads from outside the integration (a HACS Dashboard resource, a manual
+// /local copy or a wrapper that loads one); it names that copy and points to
+// Settings → Repairs. Without the integration, the card-only notice links to the
+// README migration steps. Each close button sits in the notice's top corner and
+// each dismissal is remembered under its own key.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { readFileSync } = require('node:fs');
@@ -52,11 +53,12 @@ for (const source of ['ha-device-health.js', 'custom_components/ha_device_health
       const card = await f.mount();
       let box = notice(card);
       assert.ok(box);
-      assert.equal(box.textContent.replace('×', ''), 'The Device Health card also loads from the old HACS (Dashboard) resource. The integration provides the card itself — follow “Moving from the Dashboard card to the Integration” in the README so the card loads only once.');
+      assert.equal(box.getAttribute('data-notice'), 'double-load');
+      assert.equal(box.textContent.replace('×', ''), 'The Device Health card also loads from /hacsfiles/ha-device-health/ha-device-health.js. Open Settings → Repairs and select “Switch the Device Health resource” – your cards keep working. Then remove the Dashboard entry in HACS.');
+      assert.equal(box.querySelector('code').textContent, '/hacsfiles/ha-device-health/ha-device-health.js', 'names the copy without its query');
       let link = box.querySelector('a.migration-link');
-      assert.equal(link.getAttribute('href'), 'https://github.com/MacSiem/ha-device-health#moving-from-the-dashboard-card-to-the-integration');
-      assert.equal(link.getAttribute('target'), '_blank');
-      assert.equal(link.getAttribute('rel'), 'noopener noreferrer');
+      assert.equal(link.getAttribute('href'), '/config/repairs');
+      assert.equal(link.getAttribute('target'), null, 'Repairs opens inside Home Assistant');
       assert.match(link.getAttribute('style'), /display:inline;min-height:0 !important;min-width:0 !important/, 'stays inline in the text');
       assert.match(box.getAttribute('style'), /position:relative;.*padding-inline-end:52px/);
       const close = box.querySelector('button.migration-dismiss');
@@ -66,9 +68,9 @@ for (const source of ['ha-device-health.js', 'custom_components/ha_device_health
       assert.equal(close.textContent, '×');
       card.hass = { ...f.hass, language: 'pl' };
       box = notice(card);
-      assert.equal(box.textContent.replace('×', ''), 'Karta Device Health ładuje się też ze starego zasobu HACS (Dashboard). Integracja dostarcza kartę sama — wykonaj kroki „Przejście z karty Dashboard na integrację” z README, żeby karta ładowała się tylko raz.');
+      assert.equal(box.textContent.replace('×', ''), 'Karta Device Health ładuje się też z /hacsfiles/ha-device-health/ha-device-health.js. Otwórz Ustawienia → Naprawy i wybierz „Przełącz zasób Device Health” – karty działają dalej. Potem usuń wpis Dashboard w HACS.');
       link = box.querySelector('a.migration-link');
-      assert.equal(link.getAttribute('href'), 'https://github.com/MacSiem/ha-device-health#przej%C5%9Bcie-z-karty-dashboard-na-integracj%C4%99');
+      assert.equal(link.getAttribute('href'), '/config/repairs');
       assert.equal(box.lastElementChild, box.querySelector('button.migration-dismiss'), 'the × stays last, in the corner');
       assert.equal(box.querySelector('button').getAttribute('aria-label'), 'Ukryj informację o migracji');
       box.querySelector('button').click();
@@ -116,13 +118,103 @@ for (const source of ['ha-device-health.js', 'custom_components/ha_device_health
     } finally { f.dom.window.close(); }
   });
 
-  test(`${source}: without the integration installed there is no second copy to remove, so no notice`, async () => {
-    const f = setup(source, { scripts: [HACS] });
+  test(`${source}: the path of the copy is shown as text`, async () => {
+    const f = setup(source, { scripts: [OWN, '/local/a<b>/ha-device-health.js'] });
     try {
-      const card = await f.mount({ ...f.hass, config: { ...f.hass.config, components: [] } });
-      assert.ok(card.shadowRoot.querySelector('.tabs'));
-      assert.equal(notice(card), null);
-      assert.ok(notice(await f.mount()));
+      const box = notice(await f.mount());
+      assert.equal(box.querySelector('code').textContent, '/local/a<b>/ha-device-health.js');
+      assert.equal(box.querySelector('b'), null, 'the path is text, not markup');
     } finally { f.dom.window.close(); }
+  });
+
+  test(`${source}: card only (no integration): administrators see the installation notice with the README link; its dismissal is separate`, async () => {
+    const f = setup(source, { scripts: [HACS] });
+    const cardOnly = { ...f.hass, config: { ...f.hass.config, components: ['lovelace', 'history'] } };
+    try {
+      const card = await f.mount(cardOnly);
+      assert.ok(card.shadowRoot.querySelector('.tabs'), 'the full card is rendered');
+      let box = notice(card);
+      assert.equal(box.getAttribute('data-notice'), 'card-only');
+      assert.equal(box.textContent.replace('×', ''), 'The Device Health integration is not installed – HACS installed only the card. The card keeps working; see “Migrating from the Dashboard install with no downtime” in the README.');
+      let link = box.querySelector('a.migration-link');
+      assert.equal(link.getAttribute('href'), 'https://github.com/MacSiem/ha-device-health#migrating-from-the-dashboard-card-only-install--no-downtime');
+      assert.equal(link.getAttribute('target'), '_blank');
+      assert.equal(link.getAttribute('rel'), 'noopener noreferrer');
+      assert.equal(box.lastElementChild, box.querySelector('button.migration-dismiss'));
+      assert.equal(box.querySelector('button').getAttribute('aria-label'), 'Dismiss installation notice');
+      card.hass = { ...cardOnly, language: 'pl' };
+      box = notice(card);
+      assert.equal(box.textContent.replace('×', ''), 'Integracja Device Health nie jest zainstalowana – HACS zainstalował tylko kartę. Karta działa dalej; kroki są w README: „Migracja z instalacji Dashboard bez przerwy”.');
+      assert.equal(box.querySelector('a').getAttribute('href'), 'https://github.com/MacSiem/ha-device-health#migracja-z-instalacji-dashboard-sama-karta--bez-przerwy');
+      assert.equal(box.querySelector('button').getAttribute('aria-label'), 'Ukryj informację o instalacji');
+      // Household members and inactive administrators see nothing.
+      assert.equal(notice(await f.mount({ ...cardOnly, user: { id: 'member', is_admin: false, is_active: true } })), null);
+      assert.equal(notice(await f.mount({ ...cardOnly, user: { id: 'old-admin', is_admin: true, is_active: false } })), null);
+      // Separate keys: closing one notice leaves the other.
+      f.dom.window.localStorage.setItem('ha-device-health-migration-notice-v3-dismissed', '1');
+      assert.ok(notice(await f.mount(cardOnly)), 'the double-load dismissal does not hide the card-only notice');
+      f.dom.window.localStorage.clear();
+      box = notice(card);
+      box.querySelector('button').click();
+      assert.equal(notice(card), null);
+      assert.equal(f.dom.window.localStorage.getItem('ha-device-health-card-only-notice-v1-dismissed'), '1');
+      assert.equal(f.dom.window.localStorage.getItem('ha-device-health-migration-notice-v3-dismissed'), null);
+      assert.equal(notice(await f.mount(cardOnly)), null, 'a new card remembers the dismissal');
+      assert.ok(notice(await f.mount()), 'with the integration the double-load notice still shows');
+    } finally { f.dom.window.close(); }
+  });
+
+  test(`${source}: card only: no integration requests and no access errors in full, button and tile`, async () => {
+    const f = setup(source, { scripts: [HACS] });
+    const calls = [];
+    const cardOnly = { ...f.hass, config: { ...f.hass.config, components: ['lovelace', 'history'] },
+      callWS: async message => { calls.push(message.type); if (String(message.type).startsWith('ha_device_health/')) throw Object.assign(Error('Unknown command.'), { code: 'unknown_command' }); return []; },
+      connection: { ...f.hass.connection, subscribeMessage: async (_cb, message) => { calls.push(message?.type); return () => {}; } } };
+    try {
+      for (const admin of [true, false]) {
+        for (const variant of [null, 'button', 'tile']) {
+          const card = f.doc.createElement('ha-device-health');
+          card.setConfig(variant ? { show_support: false, variant } : { show_support: false });
+          f.doc.body.append(card);
+          card.hass = { ...cardOnly, user: { id: admin ? 'qa' : 'member', is_admin: admin, is_active: true } };
+          await flush();
+          const text = card.shadowRoot.textContent;
+          assert.doesNotMatch(text, /Checking access|Diagnostics access is unavailable|Unknown command|access_timeout|Retry/, `${admin} ${variant}`);
+          assert.equal(card.shadowRoot.querySelector('.access-container'), null, `${admin} ${variant}`);
+          if (variant === null) assert.ok(card.shadowRoot.querySelector('.tabs'), `${admin}: the full card renders`);
+          else assert.equal(card._layout?.variant, variant, 'the small size renders');
+          assert.ok(text.trim().length > 0, `${admin} ${variant}: renders content`);
+        }
+      }
+      assert.deepEqual(calls.filter(type => String(type).startsWith('ha_device_health/')), [], 'no integration commands without the integration');
+    } finally { f.dom.window.close(); }
+  });
+
+  test(`${source}: user settings use the same storage keys with and without the integration`, async () => {
+    // Card configuration lives in the dashboard YAML/storage and the browser's
+    // localStorage; neither depends on the integration, so moving from the
+    // Dashboard install to the Integration keeps them.
+    const seen = {};
+    for (const components of [['lovelace'], ['lovelace', 'ha_device_health']]) {
+      const f = setup(source, { scripts: [OWN] });
+      try {
+        const storage = f.dom.window.localStorage;
+        storage.setItem('ha-intro-dismissed-ha-device-health', '1');
+        storage.setItem('ha-device-health-support-dismissed', '1');
+        storage.setItem('ha-device-health-card-only-notice-v1-dismissed', '1');
+        const card = await f.mount({ ...f.hass, config: { ...f.hass.config, components } });
+        assert.equal(card.shadowRoot.querySelector('.intro-banner'), null, `${components}: intro dismissal kept`);
+        assert.equal(notice(card), null);
+        const tabs = [...card.shadowRoot.querySelectorAll('.tabs button[data-tab]')];
+        tabs[tabs.length - 1].click();
+        await flush();
+        const keys = [];
+        for (let i = 0; i < storage.length; i += 1) keys.push(storage.key(i));
+        seen[components.join()] = keys.filter(key => !key.includes('notice')).sort();
+      } finally { f.dom.window.close(); }
+    }
+    const [cardOnly, integration] = Object.values(seen);
+    assert.deepEqual(cardOnly, integration);
+    assert.ok(cardOnly.length >= 3, JSON.stringify(cardOnly));
   });
 }
