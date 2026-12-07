@@ -546,8 +546,44 @@ function _renderLocalSupport(t) { return ''
   + '<div class="donate-section" data-source="own-card" style="margin:8px 0 0;padding:4px 0;background:none;border:0;box-shadow:none;min-height:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex-direction:row;justify-content:flex-start;text-align:left;">'
   + '  <a href="https://buymeacoffee.com/macsiem" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--secondary-text-color,#64748b);font-weight:400;text-decoration:underline;">' + _esc(t('optionalSupport')) + '</a><button type="button" class="support-dismiss" aria-label="' + _esc(t('dismissSupport')) + '" style="margin-left:auto;padding:2px 6px;min-height:0;line-height:1;border:0;background:none;color:var(--secondary-text-color,#64748b);cursor:pointer">×</button>'
   + '</div>'; }
-const _MIGRATION_NOTICE_KEY = 'ha-device-health-migration-notice-v2-dismissed';
+// 5.4.1: new text and condition, so a notice closed in 5.4.0 (v2) is shown once more.
+const _MIGRATION_NOTICE_KEY = 'ha-device-health-migration-notice-v3-dismissed';
 function _migrationNoticeDismissed() { try { return localStorage.getItem(_MIGRATION_NOTICE_KEY) === '1'; } catch (_) { return false; } }
+// 5.4.1: the notice is for administrators only, with the integration installed,
+// and only while a copy of the card still loads from outside the integration: a
+// Dashboard (HACS plugin) resource under /hacsfiles or /local/community, a manual
+// /local copy, or a wrapper module that loads one. The integration serves its own
+// copy at /ha_device_health/ha-device-health.js. Loaded scripts and the browser's
+// resource timing entries are read; no request is made.
+const _DH_CARD_FILE = 'ha-device-health.js';
+const _DH_OWN_CARD_PATH = '/ha_device_health/' + _DH_CARD_FILE;
+const _DH_README_MOVE_EN = 'https://github.com/MacSiem/ha-device-health#moving-from-the-dashboard-card-to-the-integration';
+const _DH_README_MOVE_PL = 'https://github.com/MacSiem/ha-device-health#przej%C5%9Bcie-z-karty-dashboard-na-integracj%C4%99';
+function _dhForeignCardCopy(doc) {
+  const urls = [];
+  try { for (const script of doc.querySelectorAll('script[src]')) urls.push(script.src); } catch (_) {}
+  try { for (const entry of doc.defaultView.performance.getEntriesByType('resource')) urls.push(entry.name); } catch (_) {}
+  return urls.some(url => {
+    let path = '';
+    try { path = decodeURIComponent(new URL(url, doc.baseURI).pathname); } catch (_) { return false; }
+    return path.split('/').pop() === _DH_CARD_FILE && path !== _DH_OWN_CARD_PATH;
+  });
+}
+function _dhMigrationNotice(card) {
+  const hass = card._hass;
+  if (hass?.user?.is_admin !== true || hass.user.is_active === false || card._migrationNoticeDismissed || _migrationNoticeDismissed()) return '';
+  // Only with the integration installed: it serves the card itself, so a second copy is the one to remove.
+  if (!(hass.config?.components || []).includes('ha_device_health')) return '';
+  if (!_dhForeignCardCopy(card.ownerDocument || document)) return '';
+  const pl = card._lang === 'pl';
+  // A link inside running text: inline, exempt from the 44 px control size so the lines keep their spacing.
+  const link = `<a class="migration-link" href="${pl ? _DH_README_MOVE_PL : _DH_README_MOVE_EN}" target="_blank" rel="noopener noreferrer" style="display:inline;min-height:0 !important;min-width:0 !important;color:var(--primary-color,#03a9f4)">${pl ? 'Przejście z karty Dashboard na integrację' : 'Moving from the Dashboard card to the Integration'}</a>`;
+  const text = pl
+    ? `Karta Device Health ładuje się też ze starego zasobu HACS (Dashboard). Integracja dostarcza kartę sama — wykonaj kroki „${link}” z README, żeby karta ładowała się tylko raz.`
+    : `The Device Health card also loads from the old HACS (Dashboard) resource. The integration provides the card itself — follow “${link}” in the README so the card loads only once.`;
+  // The close button sits in the top corner; the text keeps clear of it.
+  return `<div class="migration-notice" role="status" style="position:relative;padding:12px 16px;padding-inline-end:52px;margin:8px;border-radius:8px;background:var(--secondary-background-color,#eee);color:var(--primary-text-color,#222)">${text}<button type="button" class="migration-dismiss" aria-label="${pl ? 'Ukryj informację o migracji' : 'Dismiss migration notice'}" style="position:absolute;top:2px;inset-inline-end:2px;min-width:44px;min-height:44px;padding:0;border:0;border-radius:50%;background:transparent;color:inherit;font:inherit;font-size:20px;line-height:1;cursor:pointer">×</button></div>`;
+}
 const _LOCAL_SUPPORT_KEY = 'ha-device-health-support-dismissed';
 function _localSupportDismissed() { try { return localStorage.getItem(_LOCAL_SUPPORT_KEY) === '1'; } catch (_) { return false; } }
 function _bindLocalSupportDismiss(root) { root.querySelector('.support-dismiss')?.addEventListener('click', () => { try { localStorage.setItem(_LOCAL_SUPPORT_KEY, '1'); } catch (_) {} root.querySelector('.donate-section[data-source="own-card"]')?.remove(); }); }
@@ -2427,9 +2463,6 @@ class HADeviceHealth extends HTMLElement {
         introStep2: "Use the Batteries and Network tabs to review battery levels and signal readings.",
         introStep3: "Read each device’s model and last state change in the Devices table.",
         dismissIntro: "Dismiss",
-        migrationNotice: "Device Health is now also available as an Integration that includes this card. This card and its settings keep working. The Dashboard listing will be retired later; moving to the Integration keeps your existing cards.",
-        migrationMore: "How to move",
-        migrationDismiss: "Dismiss migration notice",
         optionalSupport: "Optional support for HA Tools",
         dismissSupport: "Dismiss support link",
         show: "Show",
@@ -2541,9 +2574,6 @@ class HADeviceHealth extends HTMLElement {
         introStep2: "W zakładkach Baterie i Sieć sprawdzaj poziomy baterii oraz odczyty sygnału.",
         introStep3: "W tabeli Urządzenia odczytuj model i ostatnią zmianę stanu każdego urządzenia.",
         dismissIntro: "Zamknij instrukcję",
-        migrationNotice: "Device Health jest teraz dostępny także jako integracja, która zawiera tę kartę. Ta karta i jej ustawienia działają dalej. Wpis Dashboard zostanie później wycofany; przejście na integrację zachowuje istniejące karty.",
-        migrationMore: "Jak przejść",
-        migrationDismiss: "Ukryj informację o migracji",
         optionalSupport: "Dobrowolne wsparcie HA Tools",
         dismissSupport: "Ukryj link wsparcia",
         show: "Pokaż",
@@ -5826,7 +5856,7 @@ ${_FAMILY_RECORD_CSS}
   [data-device-dashboard-footer] label,[data-device-dashboard-footer] select,[data-device-dashboard-footer] button{min-width:0;max-width:100%}
 }
 .coverage-timeline{height:20px;position:relative;background:repeating-linear-gradient(135deg,transparent,transparent 4px,var(--divider-color) 4px,var(--divider-color) 5px);margin:12px 0}.coverage-interval{position:absolute;height:100%;background:var(--success-color,#2e7d32)}.coverage-interval.off{background:var(--error-color,#b91c1c);height:50%;bottom:0}.device-area{display:block;color:var(--secondary-text-color);font-size:12px}.area-breakdown{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.area-breakdown>div{border:1px solid var(--divider-color);border-radius:8px;padding:8px}.area-control{display:flex;align-items:center;gap:8px;margin:12px}.simple-close{margin-inline-start:12px;min-height:44px} :host{color-scheme:light} :host(.bento-dark){color-scheme:dark} @media(max-width:500px){.intro-steps{display:none}} input,select,textarea{accent-color:var(--primary-color);background-color:var(--card-background-color);color:var(--primary-text-color)}
-</style>${this._config.show_help === false ? '' : _renderLocalIntro(key => this._t(key))}${this._hass.user?.is_admin === true && !(this._hass.config?.components || []).includes('ha_device_health') && !this._migrationNoticeDismissed && !_migrationNoticeDismissed() ? `<div class="migration-notice" role="status" style="padding:12px 16px;margin:8px;border-radius:8px;background:var(--secondary-background-color,#eee);color:var(--primary-text-color,#222)"><span>${_esc(this._t('migrationNotice'))}</span> <a href="https://github.com/MacSiem/ha-device-health#moving-from-the-dashboard-card-to-the-integration" target="_blank" rel="noopener noreferrer">${_esc(this._t('migrationMore'))}</a> <button type="button" class="migration-dismiss" aria-label="${_esc(this._t('migrationDismiss'))}" style="min-width:44px;min-height:44px;border:0;background:transparent;color:inherit;cursor:pointer">×</button></div>` : ''}${html}${this._hass?.user?.is_admin && this._config?.show_support !== false && !_localSupportDismissed() ? _renderLocalSupport(key => this._t(key)) : ''}`
+</style>${this._config.show_help === false ? '' : _renderLocalIntro(key => this._t(key))}${_dhMigrationNotice(this)}${html}${this._hass?.user?.is_admin && this._config?.show_support !== false && !_localSupportDismissed() ? _renderLocalSupport(key => this._t(key)) : ''}`
     this.shadowRoot.querySelector('.migration-dismiss')?.addEventListener('click', () => {
       this._migrationNoticeDismissed = true;
       try { localStorage.setItem(_MIGRATION_NOTICE_KEY, '1'); } catch (_) {}
