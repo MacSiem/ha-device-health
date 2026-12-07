@@ -1,5 +1,18 @@
 # Changelog — Device Health
 
+## 5.4.1 (2026-12-07)
+
+- Tapping the button, tile or compact card always opens the full card in a window and never enlarges the card in place. The window shows the title once, in its header; keyboard focus stays inside it, the dashboard behind it cannot be reached, and Esc returns focus to the card you tapped.
+- The button and tile sizes match bubble buttons: 42 px circle with a 24 px icon, name and value in the dashboard font, the theme's shadow. A very narrow tile shows only the value.
+- The sidebar panel on a phone, or with the sidebar hidden, uses Home Assistant's toolbar with the menu button and the title, so the title is no longer shown twice.
+- The HACS migration notice is shown only to administrators with the integration installed, and only while a copy of the card still loads from outside the integration (for example from HACS Dashboard or a `/local` copy). It now says that the card also loads from the old resource and links to the README steps that remove it, in English or Polish; its close button is a × in the corner, and closing it is remembered in that browser. Before, it was shown to administrators who had not installed the integration.
+- Polish labels use sentence case ("Stan urządzeń", "Wszystkie urządzenia", "Szukaj urządzeń…"), the grouping button says "Group by area" / "Grupuj według obszaru", and the battery summary uses proper plural forms ("2 urządzenia wymagają uwagi", "1 device needs attention").
+- The tabs are a tab list for screen readers; the arrow keys, Home and End move between them.
+- Lower CPU use on large installations: a Home Assistant update no longer serializes the relevant states, and the device and entity registries are no longer re-read every five minutes while their live updates are subscribed.
+- A list you have open in the card, such as **Show**, stays open during a background update, and an update that changes nothing leaves the card untouched.
+- Household members (non-admin users) get the card from the integration without any administrator request; administrator actions and **Feature access** are hidden for them instead of shown disabled.
+- The README explains how to install the Integration while HACS lists Device Health as a Dashboard, and how to move from the Dashboard card to the Integration so the card loads only once.
+
 ## 5.4.0 (2026-12-06)
 
 ### Card
@@ -181,8 +194,6 @@ card. This release requires Home Assistant 2025.2 or later.
 ## 4.2.7 (2026-07-18)
 
 - Fix (UI): the small accent dot before section titles no longer detaches from the title text (it was pushed to the opposite edge by the header's flex space-between); it is now pinned next to the title.
-
-# Changelog — Device Health
 
 ## [4.2.4] - 2026-07-12
 
