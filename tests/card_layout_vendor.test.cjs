@@ -19,7 +19,7 @@ test('both card bundles carry the exact shared card layout factory and its hash'
     const start = '// HA_CARD_LAYOUT_START\n', end = '\n// HA_CARD_LAYOUT_END';
     assert.equal(source.split(start).length, 2, `${file}: one card layout marker`);
     assert.equal(source.split(start)[1].split(end)[0], canonical, `${file}: card layout must be the canonical factory`);
-    const recorded = source.match(/^\/\/ Provenance: ha-tools-shared shared\/ha-tools-card-layout\.js 1\.0\.0 SHA256 ([0-9a-f]{64})\n\/\/ HA_CARD_LAYOUT_START$/m);
+    const recorded = source.match(/^\/\/ Provenance: ha-tools-shared shared\/ha-tools-card-layout\.js 1\.0\.3 SHA256 ([0-9a-f]{64})\n\/\/ HA_CARD_LAYOUT_START$/m);
     assert.ok(recorded, `${file}: provenance line`);
     assert.equal(recorded[1], sha, `${file}: provenance hash`);
   }

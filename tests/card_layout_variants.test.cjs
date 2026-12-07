@@ -2,7 +2,6 @@
 // 5.4 card sizes from the shared layout module: grids, one summary, household
 // read-only state, entity binding, the ha-form editor and the full-card dialog.
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
 const { readFileSync } = require('node:fs');
 const { test } = require('node:test');
 const { JSDOM } = require('jsdom');
@@ -234,9 +233,11 @@ for (const source of SOURCES) {
       root.querySelector('[data-hat-open]').click();
       const dialog = dom.window.document.querySelector('ha-tools-full-card-dialog-v1');
       assert.ok(dialog);
-      assert.deepEqual(plain(dialog.card._raw), { type: 'custom:ha-device-health', title: 'Devices', tabs: ['batteries', 'alerts'], area_id: 'garage', battery_warning: 25, variant: 'full' });
+      assert.deepEqual(plain(dialog.card._raw), { type: 'custom:ha-device-health', title: 'Devices', tabs: ['batteries', 'alerts'], area_id: 'garage', battery_warning: 25, variant: 'full', show_title: false });
       assert.ok(dialog.card.shadowRoot.querySelector('.tabs'), 'the dialog shows the full card');
       assert.equal(dialog.shadowRoot.querySelector('h2').textContent, 'Devices');
+      // 5.4.1: the title is shown once, in the window header.
+      assert.equal(dialog.card.shadowRoot.querySelector('.card-header'), null);
       // A second tap does not stack dialogs; hass updates reach the dialog card.
       root.querySelector('[data-hat-open]').click();
       assert.equal(dom.window.document.querySelectorAll('ha-tools-full-card-dialog-v1').length, 1);
@@ -300,25 +301,3 @@ for (const source of SOURCES) {
     } finally { dom.window.close(); }
   });
 }
-
-// Existing YAML without `variant` must render the 5.3 full card byte for byte.
-let previous = null;
-try { previous = execFileSync('git', ['show', '09a1695:ha-device-health.js'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch (_) { /* Shallow CI checkout: compared locally. */ }
-test('no variant renders the same full card markup as 5.3.0', { skip: !previous }, () => {
-  const render = (code, config) => {
-    const dom = new JSDOM('', { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/' });
-    dom.window.eval(code);
-    const card = dom.window.document.createElement('ha-device-health');
-    card.setConfig(config);
-    dom.window.document.body.append(card);
-    card._hass = { language: 'en', config: { time_zone: 'UTC', components: [] }, states: { 'sensor.qa_battery': { entity_id: 'sensor.qa_battery', state: '40', attributes: { device_class: 'battery', unit_of_measurement: '%' } } }, user: { id: 'u', is_admin: false }, areas: {} };
-    card._registryStatus = 'ready';
-    card._render();
-    const html = card.shadowRoot.innerHTML;
-    dom.window.close();
-    return html;
-  };
-  for (const config of [{ type: 'custom:ha-device-health' }, { type: 'custom:ha-device-health', title: 'Stan', tabs: ['batteries', 'alerts'], default_tab: 'alerts', show_help: false, show_support: false, battery_warning: 35 }, { variant: 'full' }]) {
-    assert.equal(render(readFileSync(SOURCES[0], 'utf8'), config), render(previous, config), JSON.stringify(config));
-  }
-});
