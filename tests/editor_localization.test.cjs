@@ -45,9 +45,9 @@ test('unconfigured panel and fresh stub follow HA locale without rewriting expli
     const card = dom.window.document.createElement('ha-device-health');
     card._registryLoadedAt = Date.now();
     card.hass = { language: 'pl', states: {} };
-    assert.equal(card.shadowRoot.querySelector('.card-header').textContent, 'Zdrowie Urządzeń');
+    assert.equal(card.shadowRoot.querySelector('.card-header').textContent, 'Stan urządzeń');
     card.setConfig(card.constructor.getStubConfig());
-    assert.equal(card.shadowRoot.querySelector('.hat-l-name').textContent, 'Zdrowie Urządzeń');
+    assert.equal(card.shadowRoot.querySelector('.hat-l-name').textContent, 'Stan urządzeń');
     card.hass = { language: 'en', states: {} };
     assert.equal(card.shadowRoot.querySelector('.hat-l-name').textContent, 'Device Health');
     card.setConfig({ title: 'Device Health' });

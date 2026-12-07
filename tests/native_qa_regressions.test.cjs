@@ -121,7 +121,7 @@ test('invalid configured thresholds use the same documented fallback in card sum
       card.hass = hass; card._generateAlerts(); card.setActiveTab('batteries');
       assert.equal(card._alerts.length, 2, String(value));
       assert.equal(card._alerts.every(a => a.type === 'battery_warning'), true, String(value));
-      assert.match(card.shadowRoot.querySelector('.stats').textContent, /2 device\(s\) need attention/);
+      assert.match(card.shadowRoot.querySelector('.stats').textContent, /2 devices need attention/);
       const generated = card._buildBackgroundAutomationPayloads();
       assert.equal(generated.automations[0].payload.trigger[0].below, 30);
       assert.equal(generated.automations[1].payload.trigger[0].for.minutes, 60);
@@ -148,13 +148,13 @@ test('physical battery summary and alert count stay unknown while the initial re
     card.setActiveTab('batteries'); card.hass = hass;
     const pending = card._registryLoading; await Promise.resolve();
     assert.equal(card.shadowRoot.querySelectorAll('.battery-card').length, 2, 'readings themselves are already available');
-    assert.match(card.shadowRoot.querySelector('.stats').textContent, /— device\(s\) need attention/);
+    assert.match(card.shadowRoot.querySelector('.stats').textContent, /Battery Health Summary: —\s*$/);
     card.setActiveTab('alerts');
     assert.match(card.shadowRoot.querySelector('.stats').textContent, /Active Alerts: —/);
     for (const resolve of finish) resolve(); await pending;
     assert.equal(card._alertHistory.length, 1);
     card.setActiveTab('batteries');
-    assert.match(card.shadowRoot.querySelector('.stats').textContent, /1 device\(s\) need attention/);
+    assert.match(card.shadowRoot.querySelector('.stats').textContent, /1 device needs attention/);
   } finally { for (const resolve of finish) resolve(); dom.window.close(); }
 });
 

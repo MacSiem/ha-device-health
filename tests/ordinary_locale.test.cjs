@@ -57,7 +57,7 @@ test('ordinary locale change with identical sensor hash translates immediately w
     const input = type(card, 'QA locale'); input.focus(); input.setSelectionRange(1, 7, 'backward');
     const hash = card._cachedStateHash; const alerts = card._alerts;
     card.hass = { ...hass, language: 'pl' };
-    assert.equal(card.shadowRoot.querySelector('.search-box').placeholder, 'Szukaj urządzeń...');
+    assert.equal(card.shadowRoot.querySelector('.search-box').placeholder, 'Szukaj urządzeń…');
     selection(card, 'QA locale');
     assert.equal(card._cachedStateHash, hash); assert.equal(card._alerts, alerts);
     card.hass = hass;
@@ -99,7 +99,7 @@ test('two ordinary locale updates remain independent and do not refresh unchange
   const first = fixture(); const second = fixture();
   try {
     second.card.hass = { ...second.hass, language: 'pl', user: { id: 'qa-household', is_admin: false } };
-    assert.equal(second.card.shadowRoot.querySelector('.search-box').placeholder, 'Szukaj urządzeń...');
+    assert.equal(second.card.shadowRoot.querySelector('.search-box').placeholder, 'Szukaj urządzeń…');
     assert.equal(first.card.shadowRoot.querySelector('.search-box').placeholder, 'Search devices...');
     assert.equal(first.calls.length + second.calls.length, 0);
   } finally { first.dom.window.close(); second.dom.window.close(); }

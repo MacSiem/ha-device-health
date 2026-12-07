@@ -2215,7 +2215,7 @@ function dhEntitySnapshot(hass) {
 function dhSummary(hass, config = {}, data = null) {
   const pl = dhPl(hass);
   const title = typeof config?.title === 'number' ? String(config.title) : typeof config?.title === 'string' ? config.title.trim() : '';
-  const name = title || (pl ? 'Zdrowie Urządzeń' : 'Device Health');
+  const name = title || (pl ? 'Stan urządzeń' : 'Device Health');
   const model = data || dhEntitySnapshot(hass);
   if (!model?.available && model?.totalsOff) {
     // Read-only explanation; only an administrator can change the option.
@@ -2501,7 +2501,7 @@ class HADeviceHealth extends HTMLElement {
         offline: "Offline",
         unavailable: "Unavailable",
         unknown: "No entity state",
-        toggleGrouping: "Group",
+        toggleGrouping: "Group by area",
         totalDevices: "Total Devices",
         unlinkedEntities: "Entities without a registered device",
         availability: "Availability",
@@ -2513,7 +2513,6 @@ class HADeviceHealth extends HTMLElement {
         noNetworkEvidence: "No connection evidence in the device registry.",
         levelWorstFirst: "Lowest first",
         batteryHealthSummary: "Battery Health Summary",
-        deviceNeedAttention: "device(s) need attention",
         lastChanged: "Last changed",
         networkDevices: "Devices",
         signalStrengthDist: "Signal Strength Distribution",
@@ -2601,19 +2600,19 @@ class HADeviceHealth extends HTMLElement {
         automationUnknown: "stan nieznany",
         lastTriggered: "ostatnio uruchomiona",
         never: "nigdy",
-        deviceHealth: "Zdrowie Urządzeń",
+        deviceHealth: "Stan urządzeń",
         devices: "Urządzenia",
         batteries: "Baterie",
         network: "Sieć",
         alerts: "Alerty",
-        searchDevices: "Szukaj urządzeń...",
+        searchDevices: "Szukaj urządzeń…",
         all: "Wszystkie",
         online: "Online",
         offline: "Offline",
         unavailable: "Niedostępne",
         unknown: "Brak stanu encji",
-        toggleGrouping: "Grupuj",
-        totalDevices: "Razem Urządzeń",
+        toggleGrouping: "Grupuj według obszaru",
+        totalDevices: "Wszystkie urządzenia",
         unlinkedEntities: "Encje bez zarejestrowanego urządzenia",
         availability: "Dostępność",
         name: "Nazwa",
@@ -2623,14 +2622,13 @@ class HADeviceHealth extends HTMLElement {
         uptime: "Od zmiany",
         noNetworkEvidence: "Brak danych o połączeniu w rejestrze urządzeń.",
         levelWorstFirst: "Najsłabsze najpierw",
-        batteryHealthSummary: "Podsumowanie Zdrowia Baterii",
-        deviceNeedAttention: "urządzenie(ń) wymaga uwagi",
+        batteryHealthSummary: "Podsumowanie stanu baterii",
         lastChanged: "Ostatnio zmienione",
         networkDevices: "Urządzenia",
-        signalStrengthDist: "Rozkład Siły Sygnału (dBm)",
-        activeAlerts: "Aktywne Alerty",
+        signalStrengthDist: "Rozkład siły sygnału (dBm)",
+        activeAlerts: "Aktywne alerty",
         noActiveAlerts: "Brak aktywnych alertów",
-        alertHistory: "Historia Alertów (Ostatnie 20)",
+        alertHistory: "Historia alertów (ostatnie 20)",
         dismiss: "Ukryj",
         page: "Strona",
         of: "z",
@@ -5360,8 +5358,8 @@ class HADeviceHealth extends HTMLElement {
       <div class="card">
         ${this._layout?.show_header === false || !this._dhShowTitleV541() ? '' : `<div class="card-header">${_esc(this._config.title ?? this._t('deviceHealth'))}</div>`}
         ${this._renderAccessManagement()}
-        <div class="tabs">
-          ${this._visibleTabs().map(tab=>`<button class="tab-btn ${this._activeTab===tab?'active':''}" data-tab="${tab}">${this._t(tab)}</button>`).join('')}
+        <div class="tabs" role="tablist" aria-label="${this._lang === 'pl' ? 'Zakładki Device Health' : 'Device Health tabs'}">
+          ${this._visibleTabs().map(tab=>`<button class="tab-btn ${this._activeTab===tab?'active':''}" data-tab="${tab}" role="tab" aria-selected="${this._activeTab===tab}" tabindex="${this._activeTab===tab?0:-1}">${this._t(tab)}</button>`).join('')}
         
         </div>
         <label class="area-control">${this._lang==='pl'?'Obszar':'Area'} <select class="area-filter"><option value="">${this._lang==='pl'?'Wszystkie obszary':'All areas'}</option><option value="__none__" ${this._areaFilter==='__none__'?'selected':''}>${this._lang==='pl'?'Bez obszaru':'No area'}</option>${this._areas().map(area=>`<option value="${_esc(area.area_id)}" ${this._areaFilter===area.area_id?'selected':''}>${_esc(area.name)}</option>`).join('')}</select></label>
@@ -5494,7 +5492,7 @@ class HADeviceHealth extends HTMLElement {
             </div>
           </div>
           <div class="stats">
-            ${this._t('batteryHealthSummary')}: ${this._registryIdentityUnknown() ? '—' : batteryNeedingAttention} ${this._t('deviceNeedAttention')}
+            ${this._t('batteryHealthSummary')}: ${this._registryIdentityUnknown() ? '—' : dhCount(batteryNeedingAttention, this._lang === 'pl', this._lang === 'pl' ? {one:'urządzenie wymaga uwagi', few:'urządzenia wymagają uwagi', many:'urządzeń wymaga uwagi', other:'urządzenia wymaga uwagi'} : {one:'device needs attention', other:'devices need attention'})}
           </div>
           <section class="battery-distribution" aria-label="${this._lang==='pl'?'Rozkład zmierzonych baterii':'Measured battery distribution'}"><h4>${this._lang==='pl'?'Rozkład zmierzonych baterii':'Measured battery distribution'}</h4><p>${this._lang==='pl'?'Tylko prawidłowe pomiary procentowe; brak pomiaru nie jest zerem.':'Valid percentage readings only; missing measurements are not zero.'}</p>${batteries.length ? `<div>${this._lang==='pl'?'Poniżej lub równo progowi':'At or below threshold'} ${this._config.battery_warning}%: ${batteries.filter(b=>b.level<=this._config.battery_warning).length}</div><div>${this._lang==='pl'?'Powyżej progu':'Above threshold'}: ${batteries.filter(b=>b.level>this._config.battery_warning).length}</div>` : `<p>${this._lang==='pl'?'Brak pomiarów.':'No measurements.'}</p>`}</section>
           <div class="battery-grid">
@@ -6118,6 +6116,21 @@ ${_FAMILY_RECORD_CSS}
           try { history.replaceState(history.state, '', location.pathname + location.search + '#' + this._toolId + '/' + this._activeTab); } catch (_) {}
         }
         this._render();
+      });
+      // 5.4.1: the tab bar is a tablist; arrow keys, Home and End move to a
+      // tab and open it, as in Home Assistant's own tab bars.
+      tab.addEventListener("keydown", (event) => {
+        const keys = {ArrowRight:1, ArrowDown:1, ArrowLeft:-1, ArrowUp:-1, Home:'first', End:'last'};
+        if (!(event.key in keys) || event.altKey || event.ctrlKey || event.metaKey) return;
+        const list = [...this.shadowRoot.querySelectorAll('.tabs .tab-btn')].filter(item => !item.hidden && !item.disabled);
+        const index = list.indexOf(event.currentTarget);
+        if (index < 0 || !list.length) return;
+        const step = keys[event.key];
+        const next = step === 'first' ? list[0] : step === 'last' ? list[list.length - 1] : list[(index + step + list.length) % list.length];
+        event.preventDefault();
+        if (next === event.currentTarget) return;
+        next.focus({ preventScroll: true });
+        next.click();
       });
     });
 

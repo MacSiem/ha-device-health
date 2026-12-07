@@ -70,6 +70,6 @@ test('regional Polish HA locale uses the same card translations as its editor', 
   try {
     card.hass = { ...hass, language: 'pl-PL' };
     assert.equal(card.shadowRoot.querySelector('.tab-btn').textContent, 'Urządzenia');
-    assert.equal(card.shadowRoot.querySelector('.card-header').textContent, 'Zdrowie Urządzeń');
+    assert.equal(card.shadowRoot.querySelector('.card-header').textContent, 'Stan urządzeń');
   } finally { dom.window.close(); }
 });

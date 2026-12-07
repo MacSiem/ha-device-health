@@ -19,7 +19,7 @@ test('direct HA panel without Lovelace setConfig reports low batteries and both 
  const {dom,card}=panel();
  try {
   card._activeTab='batteries'; card._generateAlerts(); card._render();
-  assert.match(card.shadowRoot.textContent,/Battery Health Summary:\s*2 device\(s\) need attention/);
+  assert.match(card.shadowRoot.textContent,/Battery Health Summary:\s*2 devices need attention/);
   assert.deepEqual(Array.from(card._alerts,a=>a.severity),['critical','warning']);
  } finally {dom.window.close();}
 });
