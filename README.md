@@ -8,22 +8,6 @@ joins Home Assistant's device and entity registries automatically.
 
 [![Version](https://img.shields.io/github/v/release/MacSiem/ha-device-health)](https://github.com/MacSiem/ha-device-health/releases) [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-## HACS Dashboard transition
-
-HACS lists Device Health today as a Dashboard (plugin), so updating it in HACS
-updates only the card. Install the Integration as described in
-[Installing the Integration today](#installing-the-integration-today), or, with
-the card already installed, follow
-[Migrating from the Dashboard (card-only) install – no downtime](#migrating-from-the-dashboard-card-only-install--no-downtime). The HACS
-category changes once the listing is moved in the HACS catalog.
-
-HACS ma dziś Device Health jako Dashboard (plugin), więc aktualizacja w HACS
-odświeża tylko kartę. Integrację zainstaluj wg
-[Instalacja integracji dziś](#instalacja-integracji-dziś), a przy już
-zainstalowanej karcie wg
-[Migracja z instalacji Dashboard (sama karta) – bez przerwy](#migracja-z-instalacji-dashboard-sama-karta--bez-przerwy). Kategoria w HACS
-zmieni się po przeniesieniu wpisu w katalogu HACS.
-
 ## How it works
 
 **Short version: it works automatically.** The card reads device and entity
@@ -112,163 +96,90 @@ remain unknown and do not become a zero signal value.
 
 ## Installation
 
-Current version: **5.4.1**.
+Current version: **5.4.2**.
 
 Device Health 5.3 and later require Home Assistant 2025.2 or later. Version
 4.3.2 remains the release for Home Assistant 2024.1–2025.1.
 
-The same card is delivered in two ways:
+**New installation.** In HACS, download **Device Health**. When HACS lists it
+as an **Integration**, restart Home Assistant and add **Device Health** in
+Settings → Devices & services; setup asks no questions. (Where HACS still lists
+it as a **Dashboard**, the card is ready after a browser reload and works on its
+own; the integration can be added later, see the end of the next section.) The
+integration adds the card to your dashboards by itself: reload the browser and
+add `custom:ha-device-health`, including in a Sections view.
 
-- **Integration (recommended).** The integration serves the card itself, adds
-  its dashboard resource for you and adds per-feature access settings and
-  device totals as entities for your own buttons and automations.
-- **Dashboard card.** The card on its own, as in 4.3.x. Update it in HACS as
-  usual; nothing else changes.
+Without HACS, download the source archive of the latest
+[GitHub release](https://github.com/MacSiem/ha-device-health/releases/latest),
+copy the folder `custom_components/ha_device_health` to
+`/config/custom_components/`, restart Home Assistant and add the integration.
 
-### Installing the Integration today
+### Nothing to do when you update
 
-HACS lists Device Health in the **Dashboard** category, and HACS keeps a
-repository in one category only. Installing or updating Device Health through
-HACS therefore updates the card but does not install the Integration. Until the
-HACS listing moves to **Integration**, install the Integration manually:
+- **Installed earlier from HACS as a Dashboard (card only)?** Nothing changes.
+  That entry keeps working and keeps getting updates in HACS as before; the
+  card on its own shows every device, battery, network and alert view.
+- **Want the integration's extras** (per-feature access settings for household
+  members kept on the server, device totals as entities, the
+  `ha_device_health.refresh` action)? Adding the integration is optional (how:
+  see the last paragraph of this section). When both are installed, the card
+  loads from exactly one of them – the newer copy, and the integration's copy
+  when both have the same version – and switches by itself when either is
+  updated or removed. You do not edit resources, there is no repair to confirm,
+  and your cards and their settings stay as they are.
+- **YAML-managed resources** are never edited. The integration adds the card as
+  a frontend module only when your resources do not list a copy that can load.
+  To list the integration's copy yourself, use
+  `/ha_device_health/ha-device-health.js?v=5.4.2` with `type: module`.
+- Removing or disabling the integration hands the card back to the Dashboard
+  entry, if it is still installed.
 
-1. Back up Home Assistant.
-2. Download `ha-device-health-<version>.zip` from the latest
-   [GitHub release](https://github.com/MacSiem/ha-device-health/releases/latest).
-3. Copy the folder `custom_components/ha_device_health` from the archive to
-   `/config/custom_components/` (create `custom_components` if it does not
-   exist).
-4. Restart Home Assistant, go to Settings → Devices & services → Add
-   integration and choose **Device Health**. Setup asks no questions.
-5. If the Dashboard card was installed before, follow
-   [Migrating from the Dashboard (card-only) install – no downtime](#migrating-from-the-dashboard-card-only-install--no-downtime)
-   instead, so that only one copy of the card is loaded. Otherwise refresh the browser and add `custom:ha-device-health`
-   to a dashboard, including a Sections view.
+HACS keeps an installed entry in its category. Only if you deliberately want
+the Dashboard entry itself to become an Integration entry: remove it in HACS,
+restart, download Device Health as an Integration, restart again and add the
+integration. Your cards keep their settings.
 
-For a later version repeat steps 2–4.
+## Instalacja
 
-On storage-mode dashboards the integration adds the resource
-`/ha_device_health/ha-device-health.js?v=5.4.1` once. If your resources are
-managed in YAML, add that URL with `type: module` to `lovelace.resources`
-yourself, restart Home Assistant and refresh the browser. Never load two Device
-Health resources at the same time.
+Device Health 5.3 i nowsze wymagają Home Assistant 2025.2 lub nowszego; dla HA
+2024.1–2025.1 pozostaje wersja 4.3.2.
 
-### Instalacja integracji dziś
+**Nowa instalacja.** W HACS pobierz **Device Health**. Gdy HACS pokazuje go
+jako **Integration**, uruchom Home Assistant ponownie i dodaj **Device Health**
+w Ustawienia → Urządzenia oraz usługi; konfiguracja nie zadaje pytań. (Tam,
+gdzie HACS pokazuje go jeszcze jako **Dashboard**, karta działa samodzielnie po
+odświeżeniu przeglądarki, a integrację można dodać później, patrz koniec
+następnej sekcji.) Integracja sama dodaje kartę do dashboardów: odśwież
+przeglądarkę i dodaj `custom:ha-device-health`, także w widoku Sections.
 
-HACS ma Device Health w kategorii **Dashboard**, a jedno repozytorium może mieć
-w HACS tylko jedną kategorię. Instalacja lub aktualizacja przez HACS odświeża
-więc kartę, ale nie instaluje integracji. Dopóki wpis w HACS nie zmieni się na
-**Integration**, zainstaluj integrację ręcznie:
+Bez HACS pobierz archiwum źródeł najnowszego
+[wydania na GitHubie](https://github.com/MacSiem/ha-device-health/releases/latest),
+skopiuj folder `custom_components/ha_device_health` do
+`/config/custom_components/`, uruchom HA ponownie i dodaj integrację.
 
-1. Zrób kopię zapasową Home Assistant.
-2. Pobierz `ha-device-health-<wersja>.zip` z najnowszego
-   [wydania na GitHubie](https://github.com/MacSiem/ha-device-health/releases/latest).
-3. Skopiuj folder `custom_components/ha_device_health` z archiwum do
-   `/config/custom_components/` (utwórz `custom_components`, jeśli go nie ma).
-4. Uruchom Home Assistant ponownie i dodaj **Device Health** w Ustawienia →
-   Urządzenia oraz usługi → Dodaj integrację. Konfiguracja nie zadaje pytań.
-5. Jeśli wcześniej była zainstalowana karta Dashboard, wykonaj zamiast tego
-   [Migracja z instalacji Dashboard (sama karta) – bez przerwy](#migracja-z-instalacji-dashboard-sama-karta--bez-przerwy),
-   aby ładowała się tylko jedna kopia karty. W przeciwnym razie odśwież przeglądarkę i dodaj
-   `custom:ha-device-health` do dashboardu, także w widoku Sections.
+### Przy aktualizacji nic nie trzeba robić
 
-Przy kolejnej wersji powtórz kroki 2–4.
+- **Instalacja z HACS jako Dashboard (sama karta)?** Nic się nie zmienia. Ten
+  wpis działa dalej i jak dotąd dostaje aktualizacje w HACS; sama karta
+  pokazuje wszystkie widoki urządzeń, baterii, sieci i alertów.
+- **Dodatkowe funkcje integracji** (ustawienia dostępu do funkcji dla domowników
+  przechowywane na serwerze, sumy urządzeń jako encje, akcja
+  `ha_device_health.refresh`) są opcjonalne (jak dodać: ostatni akapit tej
+  sekcji). Gdy zainstalowane są obie, karta ładuje się z dokładnie jednej –
+  nowszej kopii, a przy tej samej wersji z kopii integracji – i przełącza się
+  sama, gdy którąś zaktualizujesz albo usuniesz. Nie edytujesz zasobów, nie ma
+  naprawy do zatwierdzenia, a karty i ich ustawienia zostają bez zmian.
+- **Zasoby zarządzane w YAML** nie są edytowane. Integracja dodaje kartę jako
+  moduł frontendu tylko wtedy, gdy zasoby nie wskazują działającej kopii.
+  Kopię integracji możesz wpisać sam:
+  `/ha_device_health/ha-device-health.js?v=5.4.2` z `type: module`.
+- Usunięcie albo wyłączenie integracji oddaje kartę wpisowi Dashboard, jeśli
+  jest zainstalowany.
 
-### Migrating from the Dashboard (card-only) install – no downtime
-
-Your cards keep working at every step, and their settings carry over: the card
-configuration lives in your dashboards and the card's own preferences (closed
-hints, remembered tab) in the browser, and neither depends on how the card is
-installed. Your dashboard cards are not edited at any step.
-
-1. Back up Home Assistant. Download `ha-device-health-<version>.zip` from the
-   latest [GitHub release](https://github.com/MacSiem/ha-device-health/releases/latest)
-   and copy the folder `custom_components/ha_device_health` to
-   `/config/custom_components/`. Do not touch the Dashboard entry in HACS yet.
-2. Restart Home Assistant and add **Device Health** in Settings → Devices &
-   services → Add integration. Your cards keep working from the old resource:
-   the integration leaves it in place, does not add a second copy and opens a
-   repair.
-3. Open Settings → System → Repairs, select **Switch the Device Health
-   resource** and submit it. The same resource entry now points to the
-   integration's copy (`/ha_device_health/ha-device-health.js?v=5.4.1`) in one step, so there is no moment without the
-   card. Refresh the browser.
-4. Remove the Device Health **Dashboard** entry in HACS. It now deletes only its
-   own files; the resource stays with the integration.
-5. Restart Home Assistant. Once HACS lists Device Health as an **Integration**,
-   download it there to get updates through HACS.
-
-The repair switches only a resource at
-`/hacsfiles/ha-device-health/ha-device-health.js` or
-`/local/community/ha-device-health/ha-device-health.js`. A copy at another path
-(for example a manual `/local` copy) is left to you: remove that entry on the
-Resources screen and add exactly `/ha_device_health/ha-device-health.js?v=5.4.1` as a **JavaScript module**. For
-YAML-managed resources, replace the old Device Health entry in
-`lovelace.resources` with that URL and `type: module`, restart Home Assistant
-and refresh the browser. Keep all other entries; the integration never changes
-a resource of another card.
-
-**HACS only (with a short break).** Remove the Dashboard entry in HACS, restart,
-download Device Health as an Integration in HACS, restart and add the
-integration. Between removing the Dashboard entry and adding the integration
-your Device Health cards show an error ("Custom element doesn't exist"); they
-work again once the integration is added and the browser is refreshed.
-
-To go back, remove the Integration (this also removes its resource), reinstall
-the Dashboard card in HACS and refresh the browser.
-
-Administrators see a notice at the top of the full card while the migration is
-not finished: without the integration it says that HACS installed only the card
-and links here; with the integration and a copy still loading from outside it,
-it names that copy and points to Settings → Repairs. The × in its corner hides
-it in this browser.
-
-### Migracja z instalacji Dashboard (sama karta) – bez przerwy
-
-Device Health 5.3 wymaga Home Assistant 2025.2 lub nowszego; dla HA 2024.1–2025.1
-pozostaje wersja 4.3.2. Karty działają na każdym kroku, a ustawienia przechodzą
-bez zmian: konfiguracja karty jest w dashboardach, a preferencje karty (zamknięte
-podpowiedzi, zapamiętana zakładka) w przeglądarce i żadne z nich nie zależy od
-sposobu instalacji. Karty nie są edytowane.
-
-1. Zrób kopię zapasową HA. Pobierz `ha-device-health-<wersja>.zip` z najnowszego
-   [wydania na GitHubie](https://github.com/MacSiem/ha-device-health/releases/latest)
-   i skopiuj folder `custom_components/ha_device_health` do
-   `/config/custom_components/`. Wpisu Dashboard w HACS jeszcze nie ruszaj.
-2. Uruchom HA ponownie i dodaj **Device Health** w Ustawienia → Urządzenia oraz
-   usługi → Dodaj integrację. Karty działają dalej ze starego zasobu: integracja
-   go zostawia, nie dodaje drugiej kopii i otwiera naprawę.
-3. Otwórz Ustawienia → System → Naprawy, wybierz **Przełącz zasób Device Health**
-   i zatwierdź. Ten sam wpis zasobu wskazuje teraz kopię integracji
-   (`/ha_device_health/ha-device-health.js?v=5.4.1`) w jednym kroku, więc karta nie znika ani na chwilę. Odśwież
-   przeglądarkę.
-4. Usuń wpis Device Health **Dashboard** w HACS. Usuwa on już tylko własne pliki;
-   zasób zostaje przy integracji.
-5. Uruchom HA ponownie. Gdy HACS pokaże Device Health jako **Integration**,
-   pobierz ją tam, żeby dostawać aktualizacje przez HACS.
-
-Naprawa przełącza tylko zasób pod `/hacsfiles/ha-device-health/ha-device-health.js`
-albo `/local/community/ha-device-health/ha-device-health.js`. Kopię pod inną
-ścieżką (np. ręczną kopię w `/local`) usuń sam na ekranie Zasoby i dodaj jako
-**moduł JavaScript** dokładnie `/ha_device_health/ha-device-health.js?v=5.4.1`. Dla zasobów YAML zastąp stary
-wpis Device Health w `lovelace.resources` tym adresem z `type: module`, uruchom
-HA ponownie i odśwież przeglądarkę. Pozostałe wpisy zostaw; integracja nie
-zmienia zasobów innych kart.
-
-**Tylko przez HACS (z krótką przerwą).** Usuń wpis Dashboard w HACS, uruchom HA
-ponownie, pobierz Device Health w HACS jako Integration, uruchom ponownie i dodaj
-integrację. Od usunięcia wpisu Dashboard do dodania integracji karty Device
-Health pokazują błąd („Custom element doesn't exist”); działają znowu po dodaniu
-integracji i odświeżeniu przeglądarki.
-
-Aby wrócić, usuń integrację (usuwa też swój zasób), zainstaluj ponownie kartę
-Dashboard w HACS i odśwież przeglądarkę.
-
-Dopóki migracja nie jest skończona, administratorzy widzą na górze pełnej karty
-komunikat: bez integracji, że HACS zainstalował tylko kartę, z odnośnikiem do tej
-sekcji; z integracją i kopią karty ładowaną spoza niej – ścieżkę tej kopii i
-wskazanie na Ustawienia → Naprawy. Przycisk × w jego rogu ukrywa go w tej
-przeglądarce.
+HACS zostawia zainstalowany wpis w jego kategorii. Tylko jeśli świadomie chcesz
+zmienić sam wpis Dashboard na Integration: usuń go w HACS, uruchom HA ponownie,
+pobierz Device Health jako Integration, uruchom ponownie i dodaj integrację.
+Karty zachowują ustawienia.
 
 ### Device totals as entities
 
@@ -319,7 +230,7 @@ the card on its own (Dashboard install) has no access settings.
 Household members (non-admin users) get the card through the integration without
 any administrator request. Administrator actions — **Feature access**, the
 automation generator and "Add to my dashboard" — are hidden for them instead of
-shown disabled, and so is the migration notice.
+shown disabled.
 
 ## Quick start
 

@@ -1,5 +1,21 @@
 # Changelog — Device Health
 
+## 5.4.2 (2026-12-07)
+
+**Changed**
+
+- Nothing to migrate. A Dashboard (card-only) install from HACS keeps working and keeps getting updates; adding the integration is optional and needs no further steps.
+- With both installed, the card loads from exactly one of them: the newer copy, and the integration's copy when both have the same version. The integration settles this at start-up and again whenever dashboard resources change, so removing, updating or downloading the Dashboard entry again in HACS needs no restart and no repair. A resource is switched in place (same entry), and only at the integration's own path, `/hacsfiles/ha-device-health/ha-device-health.js` or `/local/community/ha-device-health/ha-device-health.js`; copies at other paths are left as they are. A resource the integration created itself is still the only one an unload deletes.
+- With YAML-managed resources (or without a resource collection) the integration now loads the card: nothing is edited, and the card is added as a frontend module when the resources list no copy that can load, also after the Dashboard entry is removed while Home Assistant runs. Before, the card had to be added by hand.
+- Removing or disabling the integration hands the card back to the Dashboard entry if it is still installed, instead of removing the resource.
+- Feature access for household members works as before: with the integration the server applies it, the card on its own has none.
+
+**Removed**
+
+- The repair *Switch the Device Health resource*. An existing one is removed when Home Assistant starts.
+- The migration notices in the card (card-only and double-load).
+- The README migration steps, replaced by *Nothing to do when you update*.
+
 ## 5.4.1 (2026-12-07)
 
 - Tapping the button, tile or compact card always opens the full card in a window and never enlarges the card in place. The window shows the title once, in its header; keyboard focus stays inside it, the dashboard behind it cannot be reached, and Esc returns focus to the card you tapped.
