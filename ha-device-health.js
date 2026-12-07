@@ -1,4 +1,4 @@
-/* HA Tools split — ha-device-health v5.4.1 (2026-12-07) — single-tool standalone repo */
+/* HA Tools split — ha-device-health v5.4.2 (2026-12-07) — single-tool standalone repo */
 (function() {
 'use strict';
 
@@ -546,68 +546,6 @@ function _renderLocalSupport(t) { return ''
   + '<div class="donate-section" data-source="own-card" style="margin:8px 0 0;padding:4px 0;background:none;border:0;box-shadow:none;min-height:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex-direction:row;justify-content:flex-start;text-align:left;">'
   + '  <a href="https://buymeacoffee.com/macsiem" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--secondary-text-color,#64748b);font-weight:400;text-decoration:underline;">' + _esc(t('optionalSupport')) + '</a><button type="button" class="support-dismiss" aria-label="' + _esc(t('dismissSupport')) + '" style="margin-left:auto;padding:2px 6px;min-height:0;line-height:1;border:0;background:none;color:var(--secondary-text-color,#64748b);cursor:pointer">×</button>'
   + '</div>'; }
-// 5.4.1: new text and condition, so a notice closed in 5.4.0 (v2) is shown once more.
-const _MIGRATION_NOTICE_KEY = 'ha-device-health-migration-notice-v3-dismissed';
-// 5.4.1: the card-only notice is closed separately from the double-load notice.
-const _CARD_ONLY_NOTICE_KEY = 'ha-device-health-card-only-notice-v1-dismissed';
-function _noticeDismissed(key) { try { return localStorage.getItem(key) === '1'; } catch (_) { return false; } }
-function _migrationNoticeDismissed() { return _noticeDismissed(_MIGRATION_NOTICE_KEY); }
-// 5.4.1: the notices are for administrators only. With the integration
-// installed, the double-load notice shows while a copy of the card still loads
-// from outside the integration: a Dashboard (HACS plugin) resource under
-// /hacsfiles or /local/community, a manual /local copy, or a wrapper module that
-// loads one. The integration serves its own copy at
-// /ha_device_health/ha-device-health.js. Loaded scripts and the browser's
-// resource timing entries are read; no request is made. Without the integration
-// the card-only notice points to the migration steps instead.
-const _DH_CARD_FILE = 'ha-device-health.js';
-const _DH_OWN_CARD_PATH = '/ha_device_health/' + _DH_CARD_FILE;
-const _DH_README_MIGRATE_EN = 'https://github.com/MacSiem/ha-device-health#migrating-from-the-dashboard-card-only-install--no-downtime';
-const _DH_README_MIGRATE_PL = 'https://github.com/MacSiem/ha-device-health#migracja-z-instalacji-dashboard-sama-karta--bez-przerwy';
-// Returns the path of the first copy loaded from outside the integration, or ''.
-function _dhForeignCardCopy(doc) {
-  const urls = [];
-  try { for (const script of doc.querySelectorAll('script[src]')) urls.push(script.src); } catch (_) {}
-  try { for (const entry of doc.defaultView.performance.getEntriesByType('resource')) urls.push(entry.name); } catch (_) {}
-  for (const url of urls) {
-    let path = '';
-    try { path = decodeURIComponent(new URL(url, doc.baseURI).pathname); } catch (_) { continue; }
-    if (path.split('/').pop() === _DH_CARD_FILE && path !== _DH_OWN_CARD_PATH) return path;
-  }
-  return '';
-}
-function _dhNoticeBox(kind, text, label) {
-  // The close button sits in the top corner; the text keeps clear of it.
-  return `<div class="migration-notice" data-notice="${kind}" role="status" style="position:relative;padding:12px 16px;padding-inline-end:52px;margin:8px;border-radius:8px;background:var(--secondary-background-color,#eee);color:var(--primary-text-color,#222)">${text}<button type="button" class="migration-dismiss" data-notice="${kind}" aria-label="${label}" style="position:absolute;top:2px;inset-inline-end:2px;min-width:44px;min-height:44px;padding:0;border:0;border-radius:50%;background:transparent;color:inherit;font:inherit;font-size:20px;line-height:1;cursor:pointer">×</button></div>`;
-}
-// A link inside running text: inline, exempt from the 44 px control size so the lines keep their spacing.
-function _dhNoticeLink(href, text, external) {
-  return `<a class="migration-link" href="${href}"${external ? ' target="_blank" rel="noopener noreferrer"' : ''} style="display:inline;min-height:0 !important;min-width:0 !important;color:var(--primary-color,#03a9f4)">${text}</a>`;
-}
-function _dhMigrationNotice(card) {
-  const hass = card._hass;
-  if (hass?.user?.is_admin !== true || hass.user.is_active === false) return '';
-  const pl = card._lang === 'pl';
-  const components = hass.config?.components;
-  if (Array.isArray(components) && !components.includes('ha_device_health')) {
-    if (card._cardOnlyNoticeDismissed || _noticeDismissed(_CARD_ONLY_NOTICE_KEY)) return '';
-    const link = _dhNoticeLink(pl ? _DH_README_MIGRATE_PL : _DH_README_MIGRATE_EN, pl ? 'Migracja z instalacji Dashboard bez przerwy' : 'Migrating from the Dashboard install with no downtime', true);
-    const text = pl
-      ? `Integracja Device Health nie jest zainstalowana – HACS zainstalował tylko kartę. Karta działa dalej; kroki są w README: „${link}”.`
-      : `The Device Health integration is not installed – HACS installed only the card. The card keeps working; see “${link}” in the README.`;
-    return _dhNoticeBox('card-only', text, pl ? 'Ukryj informację o instalacji' : 'Dismiss installation notice');
-  }
-  // Only with the integration installed: it serves the card itself, so a second copy is the one to remove.
-  if (!Array.isArray(components) || card._migrationNoticeDismissed || _migrationNoticeDismissed()) return '';
-  const path = _dhForeignCardCopy(card.ownerDocument || document);
-  if (!path) return '';
-  const code = `<code style="overflow-wrap:anywhere">${_esc(path)}</code>`;
-  const repairs = _dhNoticeLink('/config/repairs', pl ? 'Ustawienia → Naprawy' : 'Settings → Repairs', false);
-  const text = pl
-    ? `Karta Device Health ładuje się też z ${code}. Otwórz ${repairs} i wybierz „Przełącz zasób Device Health” – karty działają dalej. Potem usuń wpis Dashboard w HACS.`
-    : `The Device Health card also loads from ${code}. Open ${repairs} and select “Switch the Device Health resource” – your cards keep working. Then remove the Dashboard entry in HACS.`;
-  return _dhNoticeBox('double-load', text, pl ? 'Ukryj informację o migracji' : 'Dismiss migration notice');
-}
 const _LOCAL_SUPPORT_KEY = 'ha-device-health-support-dismissed';
 function _localSupportDismissed() { try { return localStorage.getItem(_LOCAL_SUPPORT_KEY) === '1'; } catch (_) { return false; } }
 function _bindLocalSupportDismiss(root) { root.querySelector('.support-dismiss')?.addEventListener('click', () => { try { localStorage.setItem(_LOCAL_SUPPORT_KEY, '1'); } catch (_) {} root.querySelector('.donate-section[data-source="own-card"]')?.remove(); }); }
@@ -5965,18 +5903,12 @@ ${_FAMILY_RECORD_CSS}
   [data-device-dashboard-footer] label,[data-device-dashboard-footer] select,[data-device-dashboard-footer] button{min-width:0;max-width:100%}
 }
 .coverage-timeline{height:20px;position:relative;background:repeating-linear-gradient(135deg,transparent,transparent 4px,var(--divider-color) 4px,var(--divider-color) 5px);margin:12px 0}.coverage-interval{position:absolute;height:100%;background:var(--success-color,#2e7d32)}.coverage-interval.off{background:var(--error-color,#b91c1c);height:50%;bottom:0}.device-area{display:block;color:var(--secondary-text-color);font-size:12px}.area-breakdown{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.area-breakdown>div{border:1px solid var(--divider-color);border-radius:8px;padding:8px}.area-control{display:flex;align-items:center;gap:8px;margin:12px}.simple-close{margin-inline-start:12px;min-height:44px} :host{color-scheme:light} :host(.bento-dark){color-scheme:dark} @media(max-width:500px){.intro-steps{display:none}} input,select,textarea{accent-color:var(--primary-color);background-color:var(--card-background-color);color:var(--primary-text-color)}
-</style>${this._config.show_help === false ? '' : _renderLocalIntro(key => this._t(key))}${_dhMigrationNotice(this)}${html}${this._hass?.user?.is_admin && this._config?.show_support !== false && !_localSupportDismissed() ? _renderLocalSupport(key => this._t(key)) : ''}`;
+</style>${this._config.show_help === false ? '' : _renderLocalIntro(key => this._t(key))}${html}${this._hass?.user?.is_admin && this._config?.show_support !== false && !_localSupportDismissed() ? _renderLocalSupport(key => this._t(key)) : ''}`;
     // 5.4.1: a full render that would write the same markup leaves the DOM,
     // the open controls and the <style> element alone.
     if (this._domBuilt && !oldDialog && !dialogHtml && markup === this._lastFullHtml && this.shadowRoot.querySelector('.dh-tab-region')) return;
     this.shadowRoot.innerHTML = markup;
     this._lastFullHtml = markup
-    this.shadowRoot.querySelector('.migration-dismiss')?.addEventListener('click', event => {
-      const cardOnly = event.currentTarget.dataset.notice === 'card-only';
-      if (cardOnly) this._cardOnlyNoticeDismissed = true; else this._migrationNoticeDismissed = true;
-      try { localStorage.setItem(cardOnly ? _CARD_ONLY_NOTICE_KEY : _MIGRATION_NOTICE_KEY, '1'); } catch (_) {}
-      this.shadowRoot.querySelector('.migration-notice')?.remove();
-    });
     _bindLocalIntroDismiss(this.shadowRoot);
     _bindLocalSupportDismiss(this.shadowRoot);
     this._attachEventListeners();
