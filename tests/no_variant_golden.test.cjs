@@ -27,6 +27,19 @@ const RENAMED_LABELS = [
 // These attributes are checked, then removed from the current render.
 const TABLIST = / role="tablist" aria-label="(?:Device Health tabs|Zakładki Device Health)"/g;
 const TAB = /(<button class="tab-btn (active|)" data-tab="[a-z]+") role="tab" aria-selected="(true|false)" tabindex="(0|-1)"/g;
+// 5.4.1 owner review, "Rozkład stanów" is a grid (label, count aligned right,
+// bar from a common start). Its CSS block and the row markup are checked, then
+// turned back into the 5.4.0 "Label: count" rows before comparing.
+const DIST_CSS = /      \/\* Status distribution as a grid[^\n]*\n(?:      \.snapshot-distribution [^\n]*\n)+\n/;
+const DIST_ROW = /<div class="dist-row"><span class="dist-label">([^<]*)<\/span><span class="dist-count">([^<]*)<\/span>(<meter class="dist-meter" min="0" max="\d+" value="\d+" aria-label="[^"]*"><\/meter>|<span class="dist-meter"><\/span>)<\/div>/g;
+const DIST_GRID = /<div class="dist-grid">((?:<div><span>[^<]*<\/span>(?:<meter[^>]*><\/meter>)?<\/div>)*)<\/div><\/section>/g;
+const distBack = html => html.replace(DIST_CSS, '')
+  .replace(DIST_ROW, (match, label, count, meter) => `<div><span>${label}: ${count}</span>${meter.startsWith('<meter') ? meter.replace(' class="dist-meter"', '').replace(/ aria-label="[^"]*"/, '') : ''}</div>`)
+  .replace(DIST_GRID, '$1</section>');
+// 5.4.1 owner review, percentages follow the Home Assistant number format; in
+// Polish that is a decimal comma and a no-break space before % ("50,0 %").
+const PL_PERCENT = /(\d),(\d)&nbsp;%|(\d)&nbsp;%/g;
+const percentBack = html => html.replace(PL_PERCENT, (match, a, b, c) => c ? `${c}%` : `${a}.${b}%`);
 
 for (const file of SOURCES) {
   test(`${file}: cards without variant render as 5.4.0 apart from the named 5.4.1 changes (DOM, grid and card size)`, () => {
@@ -42,6 +55,11 @@ for (const file of SOURCES) {
         assert.equal(tabindex, active === 'active' ? '0' : '-1', `${expected.name}: only the selected tab is in the Tab order`);
         return start;
       }).replace(TABLIST, '');
+      assert.equal((html.match(DIST_CSS) || []).length, 1, `${expected.name}: the distribution grid CSS`);
+      if (/snapshot-distribution/.test(expected.html)) assert.equal((html.match(/<div class="dist-row">/g) || []).length, 4, `${expected.name}: four distribution rows`);
+      if (/Polish/.test(expected.name)) assert.ok(!/\d%/.test(html.replace(/<style[\s\S]*?<\/style>/g, '').replace(/ style="[^"]*"/g, '')), `${expected.name}: no Polish percentage without the space`);
+      else assert.ok(!/&nbsp;%/.test(html), `${expected.name}: English percentages without a space`);
+      html = percentBack(distBack(html));
       assert.ok(tabs >= 2, `${expected.name}: tabs carry role="tab"`);
       let before = expected.html;
       for (const [old, renamed] of RENAMED_LABELS) before = before.split(old).join(renamed);

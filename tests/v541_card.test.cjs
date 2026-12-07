@@ -426,3 +426,76 @@ test('a dashboard card full window keeps the raw config apart from show_title', 
     dialog.close();
   } finally { dom.window.close(); }
 });
+
+// 5.4.1 owner review: panel title in the HA language, numbers in the HA number
+// format, and the status distribution as a grid.
+test('the panel toolbar shows the tool name in the Home Assistant language; a sidebar title of your own stays', () => {
+  const dom = load();
+  try {
+    const titleOf = (language, title) => {
+      const el = mount(dom, null, hassFor({ language }));
+      el.narrow = true; el.route = { prefix: '/ha-device-health', path: '' };
+      el.panel = { ...PANEL, title };
+      return el.shadowRoot.querySelector('.hat-panel-toolbar .hat-panel-title').textContent;
+    };
+    assert.equal(titleOf('pl', 'Device Health'), 'Stan urządzeń');
+    assert.equal(titleOf('en', 'Device Health'), 'Device Health');
+    assert.equal(titleOf('pl', undefined), 'Stan urządzeń');
+    assert.equal(titleOf('en', 'Stan urządzeń'), 'Device Health');
+    assert.equal(titleOf('pl', 'Moje sprzęty'), 'Moje sprzęty');
+    // The same name as the full-card window title.
+    const card = mount(dom, { type: 'custom:ha-device-health' }, hassFor({ language: 'pl' }));
+    assert.equal(card.shadowRoot.querySelector('.card-header').textContent.trim(), 'Stan urządzeń');
+  } finally { dom.window.close(); }
+});
+
+test('percentages and decimals follow the Home Assistant number format (Polish: 91,8 %; English: 91.8%)', () => {
+  const dom = load();
+  try {
+    const states = { ...STATES, 'sensor.d1_battery': st('sensor.d1_battery', '10.5', { device_class: 'battery', unit_of_measurement: '%' }),
+      'binary_sensor.d2_link': st('binary_sensor.d2_link', 'off', { device_class: 'connectivity' }) };
+    const text = (language, number_format) => {
+      const hass = hassFor({ language, states, extra: { locale: { language, number_format } } });
+      const card = mount(dom, { type: 'custom:ha-device-health', battery_warning: 30 }, hass);
+      const visible = () => [...card.shadowRoot.children].filter(node => node.localName !== 'style').map(node => { const copy = node.cloneNode(true); copy.querySelectorAll('style').forEach(style => style.remove()); return copy.textContent; }).join(' ').replace(/[ \t\n\r]+/g, ' '); // keeps the no-break space
+      card.shadowRoot.querySelector('.tab-btn[data-tab="devices"]').click(); // the last tab is remembered per session
+      const devices = visible();
+      card.shadowRoot.querySelector('.tab-btn[data-tab="batteries"]').click();
+      return { devices, batteries: visible() };
+    };
+    const pl = text('pl', 'language');
+    assert.match(pl.devices, /Dostępność: 50,0 %/);
+    assert.match(pl.batteries, /10,5 %/);
+    assert.match(pl.batteries, /progowi 30 %:/);
+    assert.doesNotMatch(pl.devices + pl.batteries, /\d\.\d\s?%|\d%/, 'no English decimal point or missing space in Polish');
+    const en = text('en', 'language');
+    assert.match(en.devices, /Availability: 50\.0%/);
+    assert.match(en.batteries, /10\.5%/);
+    assert.match(en.batteries, /threshold 30%:/);
+    // The profile number format wins over the language.
+    assert.match(text('en', 'decimal_comma').devices, /Availability: 50,0%/);
+    assert.match(text('pl', 'comma_decimal').devices, /Dostępność: 50\.0 %/);
+  } finally { dom.window.close(); }
+});
+
+test('"Rozkład stanów" is a grid: label, count aligned right and every bar from the same column', () => {
+  const dom = load();
+  try {
+    const card = mount(dom, { type: 'custom:ha-device-health' }, hassFor({ language: 'pl' }));
+    const section = card.shadowRoot.querySelector('.snapshot-distribution');
+    const rows = [...section.querySelectorAll('.dist-grid > .dist-row')];
+    assert.equal(rows.length, 4);
+    for (const row of rows) {
+      assert.deepEqual([...row.children].map(child => child.className), ['dist-label', 'dist-count', 'dist-meter']);
+      assert.doesNotMatch(row.querySelector('.dist-label').textContent, /:/);
+      assert.match(row.querySelector('.dist-count').textContent, /^\d+$/);
+      assert.equal(row.querySelector('meter.dist-meter').getAttribute('aria-label'), row.querySelector('.dist-label').textContent);
+    }
+    assert.deepEqual(rows.map(row => row.querySelector('.dist-label').textContent), ['Online', 'Offline', 'Niedostępne', 'Brak stanu encji']);
+    const css = [...card.shadowRoot.querySelectorAll('style')].map(style => style.textContent).join('\n');
+    assert.match(css, /\.snapshot-distribution \.dist-grid \{ display: grid; grid-template-columns: minmax\(0, max-content\) max-content minmax\(48px, 1fr\); column-gap: 12px;/);
+    assert.match(css, /\.snapshot-distribution \.dist-row \{ display: contents; \}/);
+    assert.match(css, /\.snapshot-distribution \.dist-count \{ text-align: end;/);
+  } finally { dom.window.close(); }
+});
+

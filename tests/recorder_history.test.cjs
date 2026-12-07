@@ -282,7 +282,7 @@ test('battery episodes use configured percent threshold, keep gaps unconfirmed a
   assert.equal(episodes[0].startEvidence,'recorded_transition');assert.equal(episodes[1].end,null);
   card._historyResult=p;card.setConfig({show_support:false,battery_warning:0,battery_critical:0});
   assert.equal(card._historyResult.episodes.filter(x=>x.kind==='battery_low').length,1);assert.equal(calls.length,0);
-  card._historyEpisodesOpen=true;card._render();assert.match(card.shadowRoot.querySelector('.history-episodes').textContent,/0 %/);
+  card._historyEpisodesOpen=true;card._render();assert.match(card.shadowRoot.querySelector('.history-episodes').textContent,/≤ 0%\./, 'English: no space before %, as in Home Assistant');
   card._lang='pl';card._render();assert.match(card.shadowRoot.querySelector('.history-episodes').textContent,/Niski poziom baterii/);
  }finally{dom.window.close();}
 });

@@ -2165,6 +2165,32 @@ const DH_NUMBER_DEFAULTS = {battery_warning:30, battery_critical:10, offline_ale
 // An unknown `variant` fell back to the 5.3 layout (full, or compact for compact: true).
 const dhLayoutInput = config => config && typeof config === 'object' && config.variant !== undefined && !LAYOUT.VARIANTS.includes(config.variant) ? Object.fromEntries(Object.entries(config).filter(([key]) => key !== 'variant')) : config;
 const dhPl = hass => String(hass?.language || hass?.locale?.language || '').startsWith('pl');
+// 5.4.1: decimals and percentages follow the Home Assistant number format
+// (profile setting hass.locale.number_format), like Home Assistant's own
+// formatNumber; languages that put a space before % get a no-break space.
+const DH_NUMBER_LOCALES = {comma_decimal:'en-US', decimal_comma:'de', space_comma:'fr', none:'en-US'};
+function dhNumber(hass, value, maxDigits = 2, minDigits = 0) {
+  const number = Number(value);
+  if (value === null || value === undefined || value === '' || !Number.isFinite(number)) return String(value ?? '');
+  // Out-of-range readings stay in JavaScript's exponent form (1e+308), not 300 grouped digits.
+  if (Math.abs(number) >= 1e15) return String(number);
+  const format = hass?.locale?.number_format;
+  const locale = format === 'system' ? undefined : DH_NUMBER_LOCALES[format] || hass?.locale?.language || hass?.language || 'en';
+  try {
+    return new Intl.NumberFormat(locale, {maximumFractionDigits:maxDigits, minimumFractionDigits:minDigits, ...(format === 'none' ? {useGrouping:false} : {})}).format(number);
+  } catch (_) { return String(number); }
+}
+const DH_DEFAULT_PANEL_TITLES = ['device health', 'ha device health', 'stan urządzeń', 'zdrowie urządzeń'];
+const DH_PERCENT_SPACE = ['pl', 'cs', 'de', 'fi', 'fr', 'sk', 'sv'];
+function dhPercent(hass, value, maxDigits = 1, minDigits = 0) {
+  const language = String(hass?.locale?.language || hass?.language || 'en').split('-')[0];
+  return `${dhNumber(hass, value, maxDigits, minDigits)}${DH_PERCENT_SPACE.includes(language) ? '\u00a0' : ''}%`;
+}
+// A measured value with its unit: % follows dhPercent, other units get a space.
+function dhMeasure(hass, value, unit) {
+  if (unit === '%') return dhPercent(hass, value, 2);
+  return `${dhNumber(hass, value, 2)}${unit ? ' ' + unit : ''}`;
+}
 function dhCount(count, pl, forms) {
   let rule = 'other';
   try { rule = new Intl.PluralRules(pl ? 'pl' : 'en').select(count); } catch (_) { rule = count === 1 ? 'one' : 'other'; }
@@ -3375,7 +3401,7 @@ class HADeviceHealth extends HTMLElement {
     this._historyEpisodePage = Math.max(0, Math.min(this._historyEpisodePage, pages - 1));
     const visible = episodes.slice(this._historyEpisodePage * 50, (this._historyEpisodePage + 1) * 50);
     return `<details class="history-episodes" ${this._historyEpisodesOpen ? 'open' : ''}><summary>${this._ht('episodes')}: ${episodes.length}</summary>
-      <p>${this._ht('episodeNote')}</p><p>${this._ht('batteryEpisodeThreshold')}: ≤ ${_esc(this._config.battery_warning)} %.</p><ol>${visible.map(episode=>`<li><strong>${_esc(this._ht(episode.kind))}</strong><span>${_esc(episode.entityId)}</span>
+      <p>${this._ht('episodeNote')}</p><p>${this._ht('batteryEpisodeThreshold')}: ≤ ${_esc(dhPercent(this._hass, this._config.battery_warning, 1))}.</p><ol>${visible.map(episode=>`<li><strong>${_esc(this._ht(episode.kind))}</strong><span>${_esc(episode.entityId)}</span>
       <span>${_esc(this._ht(episode.startEvidence))}</span><time datetime="${_esc(episode.start)}">${_esc(this._historyDate(episode.startTime))} · ${_esc(episode.start)}</time>
       <strong>${_esc(this._ht(episode.status))}</strong>${episode.end ? `<time datetime="${_esc(episode.end)}">${_esc(this._historyDate(episode.endTime))} · ${_esc(episode.end)}</time><span>${this._ht('observedSpan')}: ${_esc(episode.observedSeconds)} s</span>` : ''}</li>`).join('')}</ol>
       ${pages > 1 ? `<div class="history-controls"><button type="button" class="history-episode-prev" ${this._historyEpisodePage === 0 ? 'disabled' : ''}>${this._ht('previous')}</button><span>${this._ht('page')} ${this._historyEpisodePage+1} / ${pages}</span><button type="button" class="history-episode-next" ${this._historyEpisodePage === pages-1 ? 'disabled' : ''}>${this._ht('next')}</button></div>` : ''}</details>`;
@@ -3488,7 +3514,7 @@ class HADeviceHealth extends HTMLElement {
   }
 
   _historyRowText(row) {
-    return `${this._historyDate(row.time)} · ${row.entityId} · ${this._ht(row.kind)} · ${row.value === null ? row.state : row.value}${row.unit ? ' '+row.unit : ''}`;
+    return `${this._historyDate(row.time)} · ${row.entityId} · ${this._ht(row.kind)} · ${row.value === null ? `${row.state}${row.unit ? ' '+row.unit : ''}` : dhMeasure(this._hass, row.value, row.unit)}`;
   }
 
   _renderDeviceHistory() {
@@ -3532,14 +3558,14 @@ class HADeviceHealth extends HTMLElement {
         const threshold=unit==='%' ? `<path class="history-threshold" d="M10 ${y(this._config.battery_warning)}H90" stroke="var(--warning-color,#b45309)" stroke-dasharray="2 2" fill="none" vector-effect="non-scaling-stroke"/>` : '';
         visualization += `<figure class="history-figure"><figcaption>${_esc(group[0].entityId)} · ${_esc(unit)} <small>${this._ht('points')}</small></figcaption>
           <div class="history-plot"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M10 15H90 M10 50H90 M10 85H90" stroke="var(--divider-color,#aaa)" fill="none" vector-effect="non-scaling-stroke"/>${threshold}<path class="history-step-line" d="${path}" stroke="var(--primary-color,#2563eb)" fill="none" vector-effect="non-scaling-stroke"/></svg>
-          <span class="history-axis history-axis-top">${_esc(max.toFixed(2).replace(/\.00$/,''))} ${_esc(unit)}</span><span class="history-axis history-axis-bottom">${_esc(min.toFixed(2).replace(/\.00$/,''))} ${_esc(unit)}</span>
+          <span class="history-axis history-axis-top">${_esc(dhMeasure(this._hass, max, unit))}</span><span class="history-axis history-axis-bottom">${_esc(dhMeasure(this._hass, min, unit))}</span>
           ${group.map(row=>mark(row,x(row.time),y(row.value))).join('')}</div>
           <div class="history-dates"><span>${_esc(this._historyDate(result.start))}</span><span>${_esc(this._historyDate(result.end))}</span></div></figure>`;
       }
       const events=rows.filter(row=>row.kind!=='battery');
       if (events.length) visualization+=`<figure class="history-figure"><figcaption>${this._ht('events')}</figcaption><p>${this._ht('eventNote')}</p><div class="history-plot history-events">${events.map((row,i)=>mark(row,x(row.time),18+(i%4)*20)).join('')}</div><div class="history-dates"><span>${_esc(this._historyDate(result.start))}</span><span>${_esc(this._historyDate(result.end))}</span></div></figure>`;
     } else if (rows.length) {
-      visualization=`<ol class="history-data">${rows.map(row=>`<li><button type="button" data-history-row="${_esc(row.id)}" aria-pressed="${row.id===this._historySelected}"><time datetime="${_esc(row.utc)}">${_esc(this._historyDate(row.time))}</time><strong>${_esc(this._ht(row.kind))}</strong><span>${_esc(row.entityId)}</span><span>${_esc(row.value===null ? row.state : row.value)} ${_esc(row.unit)}</span></button></li>`).join('')}</ol>`;
+      visualization=`<ol class="history-data">${rows.map(row=>`<li><button type="button" data-history-row="${_esc(row.id)}" aria-pressed="${row.id===this._historySelected}"><time datetime="${_esc(row.utc)}">${_esc(this._historyDate(row.time))}</time><strong>${_esc(this._ht(row.kind))}</strong><span>${_esc(row.entityId)}</span><span>${_esc(row.value===null ? `${row.state} ${row.unit || ''}`.trim() : dhMeasure(this._hass, row.value, row.unit))}</span></button></li>`).join('')}</ol>`;
     }
     return `<section class="device-history" aria-label="${this._ht('title')}">
       <h3>${this._ht('title')}</h3><p>${this._ht('caveat')}</p>${this._historyDevice==='@area' ? `<p class="history-area-scope">${this._lang==='pl'?'Trend encji należących obecnie do wybranego obszaru. Historia zmian przypisania obszarów nie jest dostępna: wcześniejsze przypisania są nieznane. Encje bez urządzenia oraz pominięte lub nieczytelne nie są wliczane.':'Trend for entities currently assigned to this area. Historical area assignments are unavailable: earlier assignments are unknown. Entities without a device, omitted or unreadable are excluded.'}</p>` : ''}
@@ -4417,7 +4443,7 @@ class HADeviceHealth extends HTMLElement {
     if (!this._panel && !this._panelToolbar) return;
     if (!this._panelToolbar) this._panelToolbar = createPanelToolbar();
     const shown = this._panelToolbar.sync(this.shadowRoot, { hass: this._hass, narrow: this._narrow, panel: this._panel,
-      title: this._panel?.title || this._t('deviceHealth') });
+      title: this._dhPanelTitleV541() });
     this._panelToolbarShown = shown;
     const bar = shown ? this.shadowRoot.firstElementChild : null;
     if (bar?.classList.contains('hat-panel-toolbar') && !bar.querySelector('style[data-dh-panel-title]')) {
@@ -4426,6 +4452,12 @@ class HADeviceHealth extends HTMLElement {
       style.textContent = '.hat-panel-toolbar ~ * .card-header{display:none}';
       bar.append(style);
     }
+  }
+  // The toolbar shows the tool's name in the Home Assistant language, like the
+  // full-card window; a sidebar title the user chose themselves is kept.
+  _dhPanelTitleV541() {
+    const own = String(this._panel?.title || '').trim();
+    return own && !DH_DEFAULT_PANEL_TITLES.includes(own.toLowerCase()) ? own : this._t('deviceHealth');
   }
   set panel(panel) { this._panel = panel || null; this._syncPanelToolbarV541(); }
   get panel() { return this._panel || null; }
@@ -4800,6 +4832,13 @@ class HADeviceHealth extends HTMLElement {
       .device-table tr:hover td {
         background: var(--hov);
       }
+
+      /* Status distribution as a grid: label, count aligned right, bar from a common start. */
+      .snapshot-distribution .dist-grid { display: grid; grid-template-columns: minmax(0, max-content) max-content minmax(48px, 1fr); column-gap: 12px; row-gap: 6px; align-items: center; max-width: 100%; }
+      .snapshot-distribution .dist-row { display: contents; }
+      .snapshot-distribution .dist-label { min-width: 0; overflow-wrap: anywhere; }
+      .snapshot-distribution .dist-count { text-align: end; font-variant-numeric: tabular-nums; font-weight: 600; }
+      .snapshot-distribution .dist-meter { inline-size: 100%; min-inline-size: 0; }
 
       .stats {
         display: flex;
@@ -5348,7 +5387,7 @@ class HADeviceHealth extends HTMLElement {
     const online = devices.filter((d) => d.status === "online").length;
     const unlinkedEntities = this._unlinkedEntityCount();
     const observed = devices.filter(device => device.status !== 'unknown').length;
-    const availability = observed ? `${((online / observed) * 100).toFixed(1)}%` : 'N/A';
+    const availability = observed ? dhPercent(this._hass, (online / observed) * 100, 1, 1) : 'N/A';
 
     const batteryNeedingAttention = new Set(batteries
       .filter(battery => battery.level <= this._config.battery_warning)
@@ -5423,7 +5462,7 @@ class HADeviceHealth extends HTMLElement {
             <span>${this._t('totalDevices')}: <strong>${registryUnknown ? '—' : devices.length}</strong></span><span>${this._t('online')}: <strong>${registryUnknown ? '—' : online}</strong></span><span>${this._t('availability')}: <strong>${availability}</strong></span>${unlinkedEntities === null || this._areaFilter ? '' : `<span>${this._t('unlinkedEntities')}: <strong>${unlinkedEntities}</strong></span>`}
           </div>
           ${this._groupByDomain ? `<div class="area-breakdown" aria-label="${this._lang==='pl'?'Podział według obszaru':'Area breakdown'}"><p>${this._lang==='pl'?'Według bieżącego przypisania urządzeń.':'Using current device assignments.'}</p>${[...new Set(filteredDevices.map(d=>this._deviceArea(d.id)))].map(area=>{const members=filteredDevices.filter(d=>this._deviceArea(d.id)===area);return `<div><strong>${_esc(this._areaName(area))}</strong>: ${members.length} · ${this._t('offline')}: ${members.filter(d=>d.status==='offline').length} · ${this._t('unavailable')}: ${members.filter(d=>d.status==='unavailable').length} · ${this._t('unknown')}: ${members.filter(d=>d.status==='unknown').length}</div>`;}).join('')}</div>` : ''}
-          <section class="snapshot-distribution" aria-label="${this._lang==='pl'?'Rozkład stanów':'Status distribution'}"><h4>${this._lang==='pl'?'Rozkład stanów':'Status distribution'}</h4>${['online','offline','unavailable','unknown'].map(status=>`<div><span>${_esc(this._t(status))}: ${registryUnknown?'—':devices.filter(d=>d.status===status).length}</span>${!registryUnknown && devices.length ? `<meter min="0" max="${devices.length}" value="${devices.filter(d=>d.status===status).length}"></meter>` : ''}</div>`).join('')}</section>
+          <section class="snapshot-distribution" aria-label="${this._lang==='pl'?'Rozkład stanów':'Status distribution'}"><h4>${this._lang==='pl'?'Rozkład stanów':'Status distribution'}</h4><div class="dist-grid">${['online','offline','unavailable','unknown'].map(status=>{ const n=devices.filter(d=>d.status===status).length; return `<div class="dist-row"><span class="dist-label">${_esc(this._t(status))}</span><span class="dist-count">${registryUnknown?'—':n}</span>${!registryUnknown && devices.length ? `<meter class="dist-meter" min="0" max="${devices.length}" value="${n}" aria-label="${_esc(this._t(status))}"></meter>` : '<span class="dist-meter"></span>'}</div>`; }).join('')}</div></section>
           <div class="table-wrapper">
           <table class="device-table" data-device-records>
             <thead>
@@ -5494,7 +5533,7 @@ class HADeviceHealth extends HTMLElement {
           <div class="stats">
             ${this._t('batteryHealthSummary')}: ${this._registryIdentityUnknown() ? '—' : dhCount(batteryNeedingAttention, this._lang === 'pl', this._lang === 'pl' ? {one:'urządzenie wymaga uwagi', few:'urządzenia wymagają uwagi', many:'urządzeń wymaga uwagi', other:'urządzenia wymaga uwagi'} : {one:'device needs attention', other:'devices need attention'})}
           </div>
-          <section class="battery-distribution" aria-label="${this._lang==='pl'?'Rozkład zmierzonych baterii':'Measured battery distribution'}"><h4>${this._lang==='pl'?'Rozkład zmierzonych baterii':'Measured battery distribution'}</h4><p>${this._lang==='pl'?'Tylko prawidłowe pomiary procentowe; brak pomiaru nie jest zerem.':'Valid percentage readings only; missing measurements are not zero.'}</p>${batteries.length ? `<div>${this._lang==='pl'?'Poniżej lub równo progowi':'At or below threshold'} ${this._config.battery_warning}%: ${batteries.filter(b=>b.level<=this._config.battery_warning).length}</div><div>${this._lang==='pl'?'Powyżej progu':'Above threshold'}: ${batteries.filter(b=>b.level>this._config.battery_warning).length}</div>` : `<p>${this._lang==='pl'?'Brak pomiarów.':'No measurements.'}</p>`}</section>
+          <section class="battery-distribution" aria-label="${this._lang==='pl'?'Rozkład zmierzonych baterii':'Measured battery distribution'}"><h4>${this._lang==='pl'?'Rozkład zmierzonych baterii':'Measured battery distribution'}</h4><p>${this._lang==='pl'?'Tylko prawidłowe pomiary procentowe; brak pomiaru nie jest zerem.':'Valid percentage readings only; missing measurements are not zero.'}</p>${batteries.length ? `<div>${this._lang==='pl'?'Poniżej lub równo progowi':'At or below threshold'} ${_esc(dhPercent(this._hass, this._config.battery_warning, 1))}: ${batteries.filter(b=>b.level<=this._config.battery_warning).length}</div><div>${this._lang==='pl'?'Powyżej progu':'Above threshold'}: ${batteries.filter(b=>b.level>this._config.battery_warning).length}</div>` : `<p>${this._lang==='pl'?'Brak pomiarów.':'No measurements.'}</p>`}</section>
           <div class="battery-grid">
             ${paginatedBatteries
               .map(
@@ -5511,7 +5550,7 @@ class HADeviceHealth extends HTMLElement {
                         <div class="battery-bar">
                           <div class="battery-fill" style="width: 100%; background: ${color};"></div>
                         </div>
-                        <div class="battery-percent" style="color: ${color};">${battery.level}%</div>
+                        <div class="battery-percent" style="color: ${color};">${_esc(dhPercent(this._hass, battery.level, 1))}</div>
                       </div>
                     </div>
                   `;
@@ -5596,7 +5635,7 @@ class HADeviceHealth extends HTMLElement {
           <div style="margin-bottom: 10px; padding: 8px; border: 1px solid var(--dc); border-radius: 8px;">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
               <span style="font-size:13px;font-weight:600;color:var(--tc);">${_esc(device.name)}</span>
-              ${hasRssi ? '<span style="font-size:12px;color:' + color + ';font-weight:500;">' + device.rssi + ' dBm</span>' : ''}
+              ${hasRssi ? '<span style="font-size:12px;color:' + color + ';font-weight:500;">' + _esc(dhNumber(this._hass, device.rssi, 1)) + ' dBm</span>' : ''}
             </div>
             ${details.length > 0 ? '<div style="font-size:11px;color:var(--ts);display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px;">' + details.join(' &middot; ') + '</div>' : ''}
             ${hasRssi ? '<div class="rssi-bar"><div class="rssi-indicator"><div class="rssi-fill" style="width:' + strength + '%;background:' + color + ';"></div></div></div>' : ''}
