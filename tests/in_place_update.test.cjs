@@ -117,23 +117,24 @@ test('state signature tracks rendered data only and caches the relevant entity l
     let rebuilt = 0; const relevant = card._isHashRelevant.bind(card);
     card._isHashRelevant = (...args) => { rebuilt++; return relevant(...args); };
     update({ 'light.qa_unrelated': state('light.qa_unrelated', 'off', { brightness: 200 }) });
-    assert.equal(card._computeStateHash(), base, 'Unrelated entity changes do not alter the signature');
+    const same = (a, b) => card._sameStateSnapshot(a, b);
+    assert.ok(same(card._computeStateHash(), base), 'Unrelated entity changes do not alter the signature');
     update({ 'sensor.qa_plug_battery': { ...card._hass.states['sensor.qa_plug_battery'], last_updated: '2026-11-02T00:00:00Z',
       attributes: { ...card._hass.states['sensor.qa_plug_battery'].attributes, icon: 'mdi:battery' } } });
-    assert.equal(card._computeStateHash(), base, 'Unrendered attributes do not alter the signature');
+    assert.ok(same(card._computeStateHash(), base), 'Unrendered attributes do not alter the signature');
     assert.equal(rebuilt, 0, 'Same entity count reuses the cached id list');
     update({ 'sensor.qa_plug_battery': state('sensor.qa_plug_battery', '79', { device_class: 'battery', unit_of_measurement: '%', friendly_name: 'QA plug battery' }) });
-    assert.notEqual(card._computeStateHash(), base);
+    assert.ok(!same(card._computeStateHash(), base));
     const renamed = card._computeStateHash();
     update({ 'sensor.qa_plug_battery': state('sensor.qa_plug_battery', '79', { device_class: 'battery', unit_of_measurement: '%', friendly_name: 'Renamed' }) });
-    assert.notEqual(card._computeStateHash(), renamed, 'A rendered attribute alters the signature');
+    assert.ok(!same(card._computeStateHash(), renamed), 'A rendered attribute alters the signature');
     const counted = card._computeStateHash();
     update({ 'sensor.qa_late_battery': state('sensor.qa_late_battery', 'unavailable', { device_class: 'battery' }) });
     assert.ok(rebuilt > 0, 'A new entity refreshes the cached id list');
     const pending = card._computeStateHash();
-    assert.notEqual(pending, counted);
+    assert.ok(!same(pending, counted));
     update({ 'sensor.qa_late_battery': state('sensor.qa_late_battery', '15', { device_class: 'battery', unit_of_measurement: '%' }) });
-    assert.notEqual(card._computeStateHash(), pending, 'A battery becoming numeric is noticed');
+    assert.ok(!same(card._computeStateHash(), pending), 'A battery becoming numeric is noticed');
     assert.ok(card._getBatteryDevices().some(battery => battery.id === 'sensor.qa_late_battery'));
   } finally { dom.window.close(); }
 });

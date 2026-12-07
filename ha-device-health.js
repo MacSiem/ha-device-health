@@ -2174,12 +2174,21 @@ function dhCount(count, pl, forms) {
 // Published aggregate entities (integration option "global aggregates").
 // The entity IDs are the same in every language; the registry finds renamed ones.
 const DH_ENTITY_KEYS = {offline:'sensor', low_battery:'sensor', problem_devices:'sensor', problem:'binary_sensor'};
+// 5.4.1: the registry pass runs once per hass.entities object (Home Assistant
+// replaces it only when the entity registry changes), not on every update.
+const _dhRegistryIds = new WeakMap();
 function dhEntityIds(hass) {
-  const ids = {};
-  for (const item of Object.values(hass?.entities || {})) {
-    const domain = DH_ENTITY_KEYS[item?.translation_key];
-    if (item?.platform === DH_DOMAIN && domain && typeof item.entity_id === 'string' && item.entity_id.startsWith(domain + '.')) ids[item.translation_key] = item.entity_id;
+  const entities = hass?.entities && typeof hass.entities === 'object' ? hass.entities : null;
+  let found = entities ? _dhRegistryIds.get(entities) : null;
+  if (!found) {
+    found = {};
+    for (const item of Object.values(entities || {})) {
+      const domain = DH_ENTITY_KEYS[item?.translation_key];
+      if (item?.platform === DH_DOMAIN && domain && typeof item.entity_id === 'string' && item.entity_id.startsWith(domain + '.')) found[item.translation_key] = item.entity_id;
+    }
+    if (entities) _dhRegistryIds.set(entities, found);
   }
+  const ids = { ...found };
   for (const [key, domain] of Object.entries(DH_ENTITY_KEYS)) if (!ids[key] && hass?.states?.[`${domain}.device_health_${key}`]) ids[key] = `${domain}.device_health_${key}`;
   return ids;
 }
@@ -2349,6 +2358,8 @@ class HADeviceHealth extends HTMLElement {
     this._historyBrowserBound = false;
     this._historyBrowserOnline = navigator.onLine !== false;
     this._historyReadyHandler = () => {
+      // Registry events sent while the connection was down are lost: read again.
+      this._registryLoadedAt = 0;
       this._historyConnectionReady = this._hass?.connection?.connected === true;
       this._cancelDeviceHistory('not_checked');
       this._historyConnected = this._hass?.connection?.connected === true;
@@ -2393,7 +2404,7 @@ class HADeviceHealth extends HTMLElement {
     this._firstRender = true;
     this._throttleMs = 5000;
     this._lastRenderTime = 0;
-    this._cachedStateHash = '';
+    this._cachedStateHash = null;
     this._backgroundAlertDialog = null;
     this._backgroundAlertResult = null;
     this._backgroundAutomationOperation = null;
@@ -2667,13 +2678,18 @@ class HADeviceHealth extends HTMLElement {
     return this._lovelaceConfigured !== true;
   }
 
-  // Signature of what the card renders from hass.states. The relevant id list
-  // is cached and rebuilt only when the entity count or entity registry
-  // changes; each update then reads state, last_changed and the attributes
-  // the views actually display, instead of serializing every entity.
+  // What the card renders from hass.states, without serializing anything.
+  // The relevant id list is cached and rebuilt only when the entity count or
+  // the entity registry changes. Home Assistant replaces a state object when
+  // that entity changes, so the snapshot keeps the objects themselves; a new
+  // object counts as a change only when its state, last_changed or one of the
+  // attributes the views display differs (_sameStateSnapshot).
   _computeStateHash() {
     const states = this._hass?.states;
-    if (!states) return '';
+    if (!states) return null;
+    const previous = this._cachedStateHash;
+    // The same states object (a hass update for another reason) changes nothing.
+    if (previous && previous.states === states && previous.registry === this._entityRegistry && previous.registrySize === this._entityRegistry.size) return previous;
     const count = Object.keys(states).length;
     if (!this._hashEntityIds || this._hashEntityCount !== count || this._hashRegistry !== this._entityRegistry ||
       this._hashRegistrySize !== this._entityRegistry.size) {
@@ -2682,13 +2698,24 @@ class HADeviceHealth extends HTMLElement {
       this._hashRegistrySize = this._entityRegistry.size;
       this._hashEntityIds = Object.keys(states).filter(entityId => this._isHashRelevant(entityId, states[entityId])).sort();
     }
-    let hash = String(count);
-    for (const entityId of this._hashEntityIds) {
-      const state = states[entityId];
-      const attrs = state?.attributes || {};
-      hash += '\n' + entityId + '\t' + JSON.stringify([state?.state, state?.last_changed, ..._HASH_ATTRIBUTES.map(key => attrs[key])]);
+    const ids = this._hashEntityIds;
+    const refs = new Array(ids.length);
+    for (let i = 0; i < ids.length; i++) refs[i] = states[ids[i]];
+    return { states, count, ids, refs, registry: this._entityRegistry, registrySize: this._entityRegistry.size };
+  }
+
+  _sameStateSnapshot(next, previous) {
+    if (!next || !previous) return next === previous;
+    if (next === previous) return true;
+    if (next.count !== previous.count || next.ids !== previous.ids) return false;
+    for (let i = 0; i < next.refs.length; i++) {
+      const a = previous.refs[i], b = next.refs[i];
+      if (a === b) continue;
+      if (!a || !b || a.state !== b.state || a.last_changed !== b.last_changed) return false;
+      const aa = a.attributes || {}, ba = b.attributes || {};
+      for (const key of _HASH_ATTRIBUTES) if (aa[key] !== ba[key]) return false;
     }
-    return hash;
+    return true;
   }
 
   _isHashRelevant(entityId, state) {
@@ -2726,7 +2753,8 @@ class HADeviceHealth extends HTMLElement {
   set hass(hass) {
     if (!this._themeApplied || this._themeRef !== hass?.themes || this._selectedThemeRef !== hass?.selectedTheme) this._applyTheme(hass);
     if (hass?.language) this._lang = hass.language.startsWith('pl') ? 'pl' : 'en';
-    const displayProfile = JSON.stringify([hass?.language, hass?.locale?.language, hass?.locale?.time_zone, hass?.locale?.time_format, hass?.locale?.date_format, hass?.config?.time_zone]);
+    // 5.4.1: plain string keys, nothing is serialized on a hass update.
+    const displayProfile = [hass?.language, hass?.locale?.language, hass?.locale?.time_zone, hass?.locale?.time_format, hass?.locale?.date_format, hass?.config?.time_zone].map(String).join('\u001f');
     const displayProfileChanged = this._displayProfile !== displayProfile;
     this._displayProfile = displayProfile;
     const registrySession = this._readSession(hass);
@@ -2789,7 +2817,7 @@ class HADeviceHealth extends HTMLElement {
     }
     // Check if relevant state actually changed
     const newHash = this._computeStateHash();
-    if (newHash === this._cachedStateHash) return;
+    if (this._sameStateSnapshot(newHash, this._cachedStateHash)) { this._cachedStateHash = newHash; return; }
     this._cachedStateHash = newHash;
     // Throttle: only re-render every _throttleMs
     const now = Date.now();
@@ -2823,7 +2851,7 @@ class HADeviceHealth extends HTMLElement {
   // Same session/epoch pattern as Network Map; this plugin reads native HA
   // registries rather than the integration's list_devices endpoint.
   _readSession(hass = this._hass) {
-    return { connection: hass?.connection, userId: hass?.user?.id, admin: hass?.user?.is_admin, active: hass?.user?.is_active, groups: JSON.stringify(hass?.user?.group_ids || []), instance: hass?.config?.instance_id };
+    return { connection: hass?.connection, userId: hass?.user?.id, admin: hass?.user?.is_admin, active: hass?.user?.is_active, groups: (Array.isArray(hass?.user?.group_ids) ? hass.user.group_ids : []).map(String).join('\u001f'), instance: hass?.config?.instance_id };
   }
 
   _sameReadSession(a, b) {
@@ -3072,10 +3100,17 @@ class HADeviceHealth extends HTMLElement {
     }
   }
 
+  _registrySubscribed() {
+    return this._registryConnection != null && this._registryConnection === this._hass?.connection && this._registryUnsubs.length >= 2;
+  }
+
   _loadRegistries(explicitRetry = false) {
     if (!this._canAccess('diagnostics', 'visible') || !this._canAccess('diagnostics', 'read')) return;
     if (!this._hass?.callWS || this._registryLoading) return;
     if (!explicitRetry && (Date.now() < this._registryRetryAt || Date.now() - this._registryLoadedAt < 300000)) return;
+    // 5.4.1: while both registry subscriptions are live they report every
+    // change, so the 5-minute re-read runs only without them.
+    if (!explicitRetry && this._registryLoadedAt && this._registryStatus === 'ready' && this._registrySubscribed()) return;
     const hass = this._hass;
     const session = this._readSession(hass);
     const epoch = ++this._registryEpoch;
@@ -3168,6 +3203,8 @@ class HADeviceHealth extends HTMLElement {
   }
 
   _historyMembers() {
+    // No device chosen for history: nothing to read, and no pass over the registry on every update.
+    if (!this._historyDevice) return { all: 0, visible: 0, ids: [] };
     const all = [...this._entityRegistry].filter(([id,entry]) => !entry.disabled_by && (this._historyDevice==='@area' ? Boolean(this._areaFilter) && this._deviceRegistry.has(entry.device_id) && this._inArea(this._entityArea(id)) : entry.device_id === this._historyDevice));
     const visible = all.filter(([id]) => Object.hasOwn(this._hass?.states || {}, id));
     return { all: all.length, visible: visible.length, ids: visible.map(([id]) => id).sort().slice(0, 16) };
@@ -3176,11 +3213,10 @@ class HADeviceHealth extends HTMLElement {
   _historyContextKey() {
     const hass = this._hass, user = hass?.user;
     const members = this._historyMembers();
-    return JSON.stringify([this._historyDevice, this._areaFilter, this._historyDays, this._historyDevice==='@area' ? Boolean(this._areaFilter) : this._deviceRegistry.has(this._historyDevice), this._registryEpoch, user?.id, user?.is_admin === true,
-      user?.is_owner === true, user?.is_active, user?.group_ids || [], hass?.config?.version,
-      members.all, members.visible, members.ids.map(id => [id, this._hass.states[id]?.attributes?.device_class,
-        this._hass.states[id]?.attributes?.unit_of_measurement, this._hass.states[id]?.attributes?.source_type,
-        this._hass.states[id]?.attributes?.tracking_type])]);
+    const attrs = id => { const a = this._hass.states[id]?.attributes || {}; return [id, a.device_class, a.unit_of_measurement, a.source_type, a.tracking_type].map(String).join('\u001e'); };
+    return [this._historyDevice, this._areaFilter, this._historyDays, this._historyDevice==='@area' ? Boolean(this._areaFilter) : this._deviceRegistry.has(this._historyDevice), this._registryEpoch, user?.id, user?.is_admin === true,
+      user?.is_owner === true, user?.is_active, (Array.isArray(user?.group_ids) ? user.group_ids : []).map(String).join(','), hass?.config?.version,
+      members.all, members.visible, ...members.ids.map(attrs)].map(String).join('\u001f');
   }
 
   _cancelDeviceHistory(state = 'not_checked', clear = false) {
@@ -3228,7 +3264,7 @@ class HADeviceHealth extends HTMLElement {
     const previousEpoch = this._historyEpoch;
     this._bindHistoryLifecycle();
     const user = this._hass?.user;
-    const identity = JSON.stringify([user?.id, user?.is_admin === true, user?.is_owner === true, user?.is_active, user?.group_ids || []]);
+    const identity = [user?.id, user?.is_admin === true, user?.is_owner === true, user?.is_active, ...(Array.isArray(user?.group_ids) ? user.group_ids : [])].map(String).join('\u001f');
     const key = this._historyContextKey();
     if (this._historyIdentity !== undefined && this._historyIdentity !== identity) this._cancelDeviceHistory('not_checked', true);
     else if (this._historyContext !== undefined && key !== this._historyContext) this._cancelDeviceHistory('not_checked', true);
@@ -5667,9 +5703,21 @@ class HADeviceHealth extends HTMLElement {
     if (inPlace && this._domBuilt && !oldDialog && !dialogHtml && tabHead === this._renderedTabHead) {
       const region = this.shadowRoot.querySelector('.dh-tab-region');
       if (region) {
+        // 5.4.1: a list the user has open (a focused <select>, such as "Show")
+        // is never replaced under the pointer; the refresh waits until it is
+        // closed or left. Text-only cell updates do not touch it and go ahead.
         if (tabRegion !== this._renderedTabRegion) {
-          if (!this._patchTabRegionCells(region, this._renderedTabRegion, tabRegion)) this._patchTabRegion(region, tabRegion, recordFocus);
-          this._renderedTabRegion = tabRegion;
+          const held = this.shadowRoot.activeElement;
+          if (this._patchTabRegionCells(region, this._renderedTabRegion, tabRegion)) {
+            this._renderedTabRegion = tabRegion;
+            this._lastFullHtml = null;
+          } else if (held?.localName === 'select' && region.contains(held)) {
+            this._deferRegionRefreshV541(held);
+          } else {
+            this._patchTabRegion(region, tabRegion, recordFocus);
+            this._renderedTabRegion = tabRegion;
+            this._lastFullHtml = null;
+          }
         }
         return;
       }
@@ -5679,7 +5727,7 @@ class HADeviceHealth extends HTMLElement {
     this._renderedTabRegion = tabRegion;
     html += dialogHtml;
 
-    this.shadowRoot.innerHTML = `<style>${HA_DEVICE_HEALTH_BENTO_CSS}${createUiV3({language:this._lang}).css}
+    const markup = `<style>${HA_DEVICE_HEALTH_BENTO_CSS}${createUiV3({language:this._lang}).css}
 /* A background refresh must not replay the tab fade-in. */
 .dh-tab-region[data-refreshed] .tab-content.active { animation: none; }
 /* Recorder history owns one bounded projection; no external renderer. */
@@ -5856,7 +5904,12 @@ ${_FAMILY_RECORD_CSS}
   [data-device-dashboard-footer] label,[data-device-dashboard-footer] select,[data-device-dashboard-footer] button{min-width:0;max-width:100%}
 }
 .coverage-timeline{height:20px;position:relative;background:repeating-linear-gradient(135deg,transparent,transparent 4px,var(--divider-color) 4px,var(--divider-color) 5px);margin:12px 0}.coverage-interval{position:absolute;height:100%;background:var(--success-color,#2e7d32)}.coverage-interval.off{background:var(--error-color,#b91c1c);height:50%;bottom:0}.device-area{display:block;color:var(--secondary-text-color);font-size:12px}.area-breakdown{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.area-breakdown>div{border:1px solid var(--divider-color);border-radius:8px;padding:8px}.area-control{display:flex;align-items:center;gap:8px;margin:12px}.simple-close{margin-inline-start:12px;min-height:44px} :host{color-scheme:light} :host(.bento-dark){color-scheme:dark} @media(max-width:500px){.intro-steps{display:none}} input,select,textarea{accent-color:var(--primary-color);background-color:var(--card-background-color);color:var(--primary-text-color)}
-</style>${this._config.show_help === false ? '' : _renderLocalIntro(key => this._t(key))}${_dhMigrationNotice(this)}${html}${this._hass?.user?.is_admin && this._config?.show_support !== false && !_localSupportDismissed() ? _renderLocalSupport(key => this._t(key)) : ''}`
+</style>${this._config.show_help === false ? '' : _renderLocalIntro(key => this._t(key))}${_dhMigrationNotice(this)}${html}${this._hass?.user?.is_admin && this._config?.show_support !== false && !_localSupportDismissed() ? _renderLocalSupport(key => this._t(key)) : ''}`;
+    // 5.4.1: a full render that would write the same markup leaves the DOM,
+    // the open controls and the <style> element alone.
+    if (this._domBuilt && !oldDialog && !dialogHtml && markup === this._lastFullHtml && this.shadowRoot.querySelector('.dh-tab-region')) return;
+    this.shadowRoot.innerHTML = markup;
+    this._lastFullHtml = markup
     this.shadowRoot.querySelector('.migration-dismiss')?.addEventListener('click', () => {
       this._migrationNoticeDismissed = true;
       try { localStorage.setItem(_MIGRATION_NOTICE_KEY, '1'); } catch (_) {}
@@ -5907,6 +5960,22 @@ ${_FAMILY_RECORD_CSS}
     const tabs = this.shadowRoot.querySelector('.tabs');
     if (tabs && this._tabsScroll) tabs.scrollLeft = this._tabsScroll;
     this._domBuilt = true;
+  }
+
+  // Runs the postponed background refresh once the held <select> is closed
+  // (change) or left (blur); a change handler that renders first wins.
+  _deferRegionRefreshV541(select) {
+    if (this._deferredSelectV541 === select) return;
+    this._deferredSelectV541 = select;
+    const resume = () => {
+      select.removeEventListener('blur', resume);
+      select.removeEventListener('change', resume);
+      if (this._deferredSelectV541 !== select) return;
+      this._deferredSelectV541 = null;
+      setTimeout(() => { if (this.isConnected && this._hass) this._updateContent(); }, 0);
+    };
+    select.addEventListener('blur', resume);
+    select.addEventListener('change', resume);
   }
 
   _updateContent() {

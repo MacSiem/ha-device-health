@@ -78,7 +78,8 @@ test('ordinary render keeps narrow selection/focus and ignores obsolete observer
   try {
     f.resize(240); f.picker().focus();
     const obsolete = f.observer(), selected = f.activeTab();
-    f.render();
+    // 5.4.1 skips a full render with unchanged markup; this test needs the rebuild.
+    f.card._lastFullHtml = null; f.render();
     assert.equal(obsolete.disconnected, true);
     assert.equal(f.picker().value, selected); assert.equal(f.root.activeElement, f.picker());
     assert.equal(f.root.querySelector('.tabs').hidden, true);

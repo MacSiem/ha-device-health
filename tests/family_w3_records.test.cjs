@@ -99,7 +99,7 @@ test('native details and focus survive an ordinary render; obsolete observer can
   const f = await setup();
   try {
     f.resize(390); const record = f.records()[1]; record.open = true; record.querySelector('summary').focus();
-    const oldObserver = f.observer(); f.render();
+    const oldObserver = f.observer(); f.card._lastFullHtml = null; f.render(); // 5.4.1 skips an unchanged full render; this test needs the rebuild.
     assert.equal(oldObserver.disconnected, true);
     assert.equal(f.records()[1].open, true); assert.equal(f.root.activeElement, f.records()[1].querySelector('summary'));
     oldObserver.deliver(900); assert.equal(f.table().parentElement.hidden, true);
