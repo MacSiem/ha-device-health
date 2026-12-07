@@ -38,17 +38,17 @@
   },
   "issues": {
     "legacy_card_resource": {
-      "title": "Migrate the Device Health dashboard resource",
+      "title": "Switch the Device Health resource",
       "fix_flow": {
         "step": {
-          "init": {
-            "title": "Migrate the Device Health dashboard resource",
-            "description": "First remove the old Device Health Dashboard installation in HACS and confirm its resource has disappeared in Settings → Dashboards → Resources. If you installed it manually, remove only its old Device Health resource there. Do not delete your dashboard cards. Then submit this repair: it checks for remaining copies and registers the Integration resource. Refresh your browser after it succeeds. For YAML resources, follow the README instead."
+          "confirm": {
+            "title": "Switch the Device Health resource",
+            "description": "Your dashboards still load the Device Health card from the HACS Dashboard download: {resources}. Select Submit to point that resource at the card served by the integration. The resource keeps its place and only its address changes, so your cards keep working and keep their settings. Then remove the Device Health Dashboard entry in HACS: it now only deletes its own files. Refresh the browser afterwards. A copy at another path, or resources managed in YAML, must be changed by hand as described in the README."
           }
         },
         "error": {
-          "legacy_resource_remains": "An old Device Health resource is still present. Remove it and try again.",
-          "resources_unavailable": "Resources are unavailable or managed in YAML. Follow the README for manual migration."
+          "legacy_resource_remains": "A Device Health copy at a path this repair does not change is still listed in Settings → Dashboards → Resources. Remove that entry or point it at /ha_device_health/ha-device-health.js, then try again.",
+          "resources_unavailable": "Resources are unavailable or managed in YAML. Change the Device Health resource by hand as described in the README."
         }
       }
     }

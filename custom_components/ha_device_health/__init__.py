@@ -122,5 +122,9 @@ async def async_unload_entry(hass, entry):
 
 async def async_remove_entry(hass, entry):
     ir.async_delete_issue(hass, DOMAIN, "legacy_card_resource")
+    try:
+        await frontend.async_remove_card_resources(hass)
+    except Exception:
+        _LOGGER.warning("Device Health resource could not be removed with the integration", exc_info=True)
     await frontend.async_remove_ownership_if_empty(hass)
     await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.access", private=True, atomic_writes=True).async_remove()

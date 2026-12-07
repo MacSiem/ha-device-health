@@ -78,7 +78,7 @@ async def test_opted_in_aggregates_have_translations_and_a_service_device(hass):
         for item in entities:
             assert strings["entity"][item.domain][item.translation_key]["name"]
         assert strings["options"]["step"]["init"]["data"][CONF_GLOBAL_AGGREGATES]
-        assert strings["issues"]["legacy_card_resource"]["fix_flow"]["step"]["init"]["description"]
+        assert strings["issues"]["legacy_card_resource"]["fix_flow"]["step"]["confirm"]["description"]
 
 
 async def test_existing_4_3_card_resource_is_kept_without_a_duplicate(hass):
@@ -92,24 +92,50 @@ async def test_existing_4_3_card_resource_is_kept_without_a_duplicate(hass):
     issue = ir.async_get(hass).async_get_issue(DOMAIN, "legacy_card_resource")
     assert issue is not None and issue.is_fixable
 
-    # Submitting the repair while the old copy is still present changes nothing.
+    # 5.4.1: submitting the repair points the same resource at the bundled
+    # card (same ID, no moment without a card module); nothing else changes.
+    resources = await _resources(hass)
+    legacy_id = next(item["id"] for item in resources.async_items() if item["url"] == LEGACY_HACS_URL)
     manager = hass.data[REPAIRS_DOMAIN]["flow_manager"]
     flow = await manager.async_init(DOMAIN, data={"issue_id": "legacy_card_resource"})
     assert flow["type"] is FlowResultType.FORM
-    flow = await manager.async_configure(flow["flow_id"], {})
-    assert flow["errors"] == {"base": "legacy_resource_remains"}
-    assert await _urls(hass) == sorted([LEGACY_HACS_URL, UNRELATED_URL])
-
-    # After HACS removes the Dashboard copy, the repair registers the bundled card once.
-    resources = await _resources(hass)
-    legacy = next(item for item in resources.async_items() if item["url"] == LEGACY_HACS_URL)
-    await resources.async_delete_item(legacy["id"])
+    assert flow["description_placeholders"] == {"resources": LEGACY_HACS_URL}
     flow = await manager.async_configure(flow["flow_id"], {})
     assert flow["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     assert await _urls(hass) == sorted([CARD_URL, UNRELATED_URL])
+    assert next(item["url"] for item in resources.async_items() if item["id"] == legacy_id) == CARD_URL
     assert ir.async_get(hass).async_get_issue(DOMAIN, "legacy_card_resource") is None
     assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_a_copy_at_another_path_is_left_to_the_administrator(hass):
+    assert await async_setup_component(hass, "lovelace", {})
+    assert await async_setup_component(hass, "repairs", {})
+    manual = "/local/my-cards/ha-device-health.js"
+    await _add_resource(hass, manual)
+    await _setup(hass)
+    manager = hass.data[REPAIRS_DOMAIN]["flow_manager"]
+    flow = await manager.async_init(DOMAIN, data={"issue_id": "legacy_card_resource"})
+    flow = await manager.async_configure(flow["flow_id"], {})
+    assert flow["errors"] == {"base": "legacy_resource_remains"}
+    assert await _urls(hass) == [manual]
+
+
+async def test_removing_the_integration_removes_a_switched_resource(hass):
+    assert await async_setup_component(hass, "lovelace", {})
+    assert await async_setup_component(hass, "repairs", {})
+    await _add_resource(hass, LEGACY_HACS_URL)
+    await _add_resource(hass, UNRELATED_URL)
+    entry = await _setup(hass)
+    manager = hass.data[REPAIRS_DOMAIN]["flow_manager"]
+    flow = await manager.async_init(DOMAIN, data={"issue_id": "legacy_card_resource"})
+    await manager.async_configure(flow["flow_id"], {})
+    await hass.async_block_till_done()
+    assert await _urls(hass) == sorted([CARD_URL, UNRELATED_URL])
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert await _urls(hass) == [UNRELATED_URL]
 
 
 async def test_unload_and_remove_delete_only_own_resource_and_data(hass, hass_storage):

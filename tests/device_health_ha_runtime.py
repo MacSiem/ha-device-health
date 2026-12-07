@@ -137,6 +137,20 @@ async def main():
                 resources = await command('lovelace/resources/list')
                 ours = [item for item in resources['result'] if 'ha-device-health.js' in item['url']]
                 assert len(ours) == 1 and ours[0]['url'] == '/local/community/ha-device-health/ha-device-health.js', resources
+                # 5.4.1: the repair switches that HACS Dashboard resource in place:
+                # same ID, the integration's URL, and nothing deleted in between.
+                legacy_id = ours[0]['id']
+                fix = await request('POST', '/api/repairs/issues/fix', json={'handler': 'ha_device_health', 'issue_id': 'legacy_card_resource'}, headers=headers)
+                assert fix['type'] == 'form' and fix['description_placeholders'] == {'resources': '/local/community/ha-device-health/ha-device-health.js'}, fix
+                done = await request('POST', f"/api/repairs/issues/fix/{fix['flow_id']}", json={}, headers=headers)
+                assert done['type'] == 'create_entry', done
+                resources = await command('lovelace/resources/list')
+                ours = [item for item in resources['result'] if 'ha-device-health.js' in item['url']]
+                assert len(ours) == 1 and ours[0]['id'] == legacy_id and ours[0]['url'].startswith('/ha_device_health/ha-device-health.js?v='), resources
+                await request('POST', f'/api/config/config_entries/entry/{entry_id}/reload', headers=headers)
+                resources = await command('lovelace/resources/list')
+                ours = [item for item in resources['result'] if 'ha-device-health.js' in item['url']]
+                assert len(ours) == 1 and ours[0]['id'] == legacy_id, resources
 
                 fixture = await request('POST', '/api/config/config_entries/flow', json={'handler': 'device_health_fixture'}, headers=headers)
                 assert fixture['type'] == 'create_entry', fixture
@@ -213,7 +227,7 @@ async def main():
                     for child in (ordinary, restricted):
                         denied = await child_command(child, {'id': 20, 'type': 'call_service', 'domain': 'ha_device_health', 'service': 'refresh', 'service_data': {}, 'return_response': True})
                         assert not denied['success'] and 'Unauthorized' in denied['error']['message'], denied
-                print('PASS: config, native unknown/zero/positive, refresh service and button, refresh denied to non-admins, admin/ordinary/restricted WS, native entity filter, denial, subscription, revoke, revision/conflict and reload', flush=True)
+                print('PASS: config, native unknown/zero/positive, refresh service and button, refresh denied to non-admins, admin/ordinary/restricted WS, native entity filter, denial, subscription, revoke, revision/conflict and reload, in-place switch of the HACS Dashboard resource by the repair', flush=True)
     finally:
         process.terminate()
         try:

@@ -38,17 +38,17 @@
   },
   "issues": {
     "legacy_card_resource": {
-      "title": "Przenieś zasób karty Device Health",
+      "title": "Przełącz zasób Device Health",
       "fix_flow": {
         "step": {
-          "init": {
-            "title": "Przenieś zasób karty Device Health",
-            "description": "Najpierw usuń starą instalację Device Health Dashboard w HACS i sprawdź, czy jej zasób zniknął w Ustawienia → Dashboardy → Zasoby. Jeśli instalacja była ręczna, usuń tam tylko stary zasób Device Health. Nie usuwaj kart z dashboardów. Następnie zatwierdź naprawę: sprawdzi pozostałe kopie i zarejestruje zasób integracji. Po sukcesie odśwież przeglądarkę. Dla zasobów YAML postępuj według README."
+          "confirm": {
+            "title": "Przełącz zasób Device Health",
+            "description": "Dashboardy wciąż ładują kartę Device Health z pobrania HACS Dashboard: {resources}. Wybierz Zatwierdź, aby ten zasób wskazywał kartę udostępnianą przez integrację. Zasób zostaje na swoim miejscu i zmienia się tylko jego adres, więc karty działają dalej i zachowują ustawienia. Potem usuń wpis Device Health (Dashboard) w HACS: usunie już tylko własne pliki. Na koniec odśwież przeglądarkę. Kopię pod inną ścieżką albo zasoby w YAML zmień ręcznie wg README."
           }
         },
         "error": {
-          "legacy_resource_remains": "Stary zasób Device Health nadal istnieje. Usuń go i spróbuj ponownie.",
-          "resources_unavailable": "Zasoby są niedostępne lub zarządzane w YAML. Wykonaj ręczną migrację według README."
+          "legacy_resource_remains": "W Ustawienia → Dashboardy → Zasoby nadal jest kopia Device Health pod ścieżką, której ta naprawa nie zmienia. Usuń ten wpis albo ustaw w nim /ha_device_health/ha-device-health.js i spróbuj ponownie.",
+          "resources_unavailable": "Zasoby są niedostępne albo zarządzane w YAML. Zmień zasób Device Health ręcznie wg README."
         }
       }
     }
