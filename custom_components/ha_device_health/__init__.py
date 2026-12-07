@@ -20,8 +20,18 @@ from . import frontend, native, websocket_api
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = ["sensor", "binary_sensor", "button"]
 _LOGGER = logging.getLogger(__name__)
+# Repair of 5.3-5.4.1. The card source is now settled automatically, so the
+# issue is removed on start-up after an update instead of staying in Repairs.
+_RETIRED_ISSUES = ("legacy_card_resource",)
+
+
+def _delete_retired_issues(hass):
+    for issue_id in _RETIRED_ISSUES:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+
 
 async def async_setup(hass, config):
+    _delete_retired_issues(hass)
     hass.data.setdefault(DOMAIN, {})
     websocket_api.register(hass)
 
@@ -58,14 +68,9 @@ async def async_setup(hass, config):
 
 async def async_setup_entry(hass, entry):
     await frontend.async_register_static(hass)
-    result = await frontend.async_register_card(hass)
-    if result == "migration_required":
-        ir.async_create_issue(
-            hass, DOMAIN, "legacy_card_resource", is_fixable=True,
-            severity=ir.IssueSeverity.WARNING, translation_key="legacy_card_resource",
-        )
-    elif result != "manual_required":
-        ir.async_delete_issue(hass, DOMAIN, "legacy_card_resource")
+    # One card source, settled now and after every resource change: the newer of
+    # the integration's copy and a Dashboard (HACS plugin) download serves it.
+    await frontend.async_register_card(hass)
     store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.access", private=True, atomic_writes=True)
     hass.data[DOMAIN][entry.entry_id] = {"store": store}
     @callback
@@ -108,7 +113,8 @@ async def async_unload_entry(hass, entry):
     if hass.data[DOMAIN].get(entry.entry_id, {}).get("platforms_loaded") and not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
     try:
-        await frontend.async_unregister_card(hass)
+        # Disabled: hand the card back to the Dashboard download (if any), as on removal.
+        await frontend.async_unregister_card(hass, hand_back=entry.disabled_by is not None)
     except Exception:
         _LOGGER.warning("Device Health resource cleanup deferred until the next setup", exc_info=True)
     data = hass.data[DOMAIN].get(entry.entry_id)
@@ -121,10 +127,12 @@ async def async_unload_entry(hass, entry):
     return True
 
 async def async_remove_entry(hass, entry):
-    ir.async_delete_issue(hass, DOMAIN, "legacy_card_resource")
+    _delete_retired_issues(hass)
     try:
+        # With the Dashboard download on disk its resource takes over in place;
+        # otherwise the integration's resource goes, since its path is gone after a restart.
         await frontend.async_remove_card_resources(hass)
     except Exception:
-        _LOGGER.warning("Device Health resource could not be removed with the integration", exc_info=True)
+        _LOGGER.warning("Device Health resource could not be handed back", exc_info=True)
     await frontend.async_remove_ownership_if_empty(hass)
     await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.access", private=True, atomic_writes=True).async_remove()

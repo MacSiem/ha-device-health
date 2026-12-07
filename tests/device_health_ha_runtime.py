@@ -133,20 +133,19 @@ async def main():
                 assert len(ours) == 1, resources
                 edited = await command('lovelace/resources/update', resource_id=ours[0]['id'], url='/local/community/ha-device-health/ha-device-health.js', res_type='module')
                 assert edited['success'], edited
-                await request('POST', f'/api/config/config_entries/entry/{entry_id}/reload', headers=headers)
-                resources = await command('lovelace/resources/list')
-                ours = [item for item in resources['result'] if 'ha-device-health.js' in item['url']]
-                assert len(ours) == 1 and ours[0]['url'] == '/local/community/ha-device-health/ha-device-health.js', resources
-                # 5.4.1: the repair switches that HACS Dashboard resource in place:
-                # same ID, the integration's URL, and nothing deleted in between.
+                # 5.4.2: no repair. The integration follows resource changes and,
+                # without a newer Dashboard download on disk, points that HACS
+                # path back at its own copy in place: same ID, nothing deleted.
                 legacy_id = ours[0]['id']
-                fix = await request('POST', '/api/repairs/issues/fix', json={'handler': 'ha_device_health', 'issue_id': 'legacy_card_resource'}, headers=headers)
-                assert fix['type'] == 'form' and fix['description_placeholders'] == {'resources': '/local/community/ha-device-health/ha-device-health.js'}, fix
-                done = await request('POST', f"/api/repairs/issues/fix/{fix['flow_id']}", json={}, headers=headers)
-                assert done['type'] == 'create_entry', done
-                resources = await command('lovelace/resources/list')
-                ours = [item for item in resources['result'] if 'ha-device-health.js' in item['url']]
+                for _ in range(15):
+                    resources = await command('lovelace/resources/list')
+                    ours = [item for item in resources['result'] if 'ha-device-health.js' in item['url']]
+                    if len(ours) == 1 and ours[0]['url'].startswith('/ha_device_health/ha-device-health.js?v='):
+                        break
+                    await asyncio.sleep(1)
                 assert len(ours) == 1 and ours[0]['id'] == legacy_id and ours[0]['url'].startswith('/ha_device_health/ha-device-health.js?v='), resources
+                issues = await command('repairs/list_issues')
+                assert issues['success'] and not [i for i in issues['result']['issues'] if i['domain'] == 'ha_device_health'], issues
                 await request('POST', f'/api/config/config_entries/entry/{entry_id}/reload', headers=headers)
                 resources = await command('lovelace/resources/list')
                 ours = [item for item in resources['result'] if 'ha-device-health.js' in item['url']]
@@ -227,7 +226,7 @@ async def main():
                     for child in (ordinary, restricted):
                         denied = await child_command(child, {'id': 20, 'type': 'call_service', 'domain': 'ha_device_health', 'service': 'refresh', 'service_data': {}, 'return_response': True})
                         assert not denied['success'] and 'Unauthorized' in denied['error']['message'], denied
-                print('PASS: config, native unknown/zero/positive, refresh service and button, refresh denied to non-admins, admin/ordinary/restricted WS, native entity filter, denial, subscription, revoke, revision/conflict and reload, in-place switch of the HACS Dashboard resource by the repair', flush=True)
+                print('PASS: config, native unknown/zero/positive, refresh service and button, refresh denied to non-admins, admin/ordinary/restricted WS, native entity filter, denial, subscription, revoke, revision/conflict and reload, automatic in-place switch of a HACS Dashboard resource without a repair', flush=True)
     finally:
         process.terminate()
         try:
