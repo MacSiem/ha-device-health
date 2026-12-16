@@ -3494,6 +3494,22 @@ class HADeviceHealth extends HTMLElement {
     return `${date}, ${clock}`;
   }
 
+  // Alert times: HA language and time zone, no offset; only the time for today.
+  _alertTime(timestamp) {
+    const time = Date.parse(timestamp);
+    if (!Number.isFinite(time)) return '—';
+    const locale = this._hass?.locale || {};
+    const system = new Intl.DateTimeFormat().resolvedOptions();
+    const language = locale.language || this._hass?.language || system.locale || 'en';
+    const zone = this._displayZone();
+    const day = value => new Intl.DateTimeFormat('en-CA', {timeZone:zone, year:'numeric', month:'2-digit', day:'2-digit'}).format(value);
+    const hourCycle = locale.time_format === '12' ? 'h12' : locale.time_format === '24' ? 'h23' : undefined;
+    const clock = new Intl.DateTimeFormat(locale.time_format === 'system' ? system.locale : language, {timeZone:zone, hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle}).format(time);
+    // Only the time when HA's latest update and this device agree it is today.
+    if (day(time) === day(this._haNow() || Date.now()) && day(time) === day(Date.now())) return clock;
+    return `${new Intl.DateTimeFormat(locale.date_format === 'system' ? system.locale : language, {timeZone:zone, year:'numeric', month:'numeric', day:'numeric'}).format(time)}, ${clock}`;
+  }
+
   _historyRowText(row) {
     return `${this._historyDate(row.time)} · ${row.entityId} · ${this._ht(row.kind)} · ${row.value === null ? `${row.state}${row.unit ? ' '+row.unit : ''}` : dhMeasure(this._hass, row.value, row.unit)}`;
   }
@@ -3793,17 +3809,16 @@ class HADeviceHealth extends HTMLElement {
       else if (explicitType === 'wifi' || ssid) protocol = 'WiFi';
       else if (mac || ip || sourceTypes.has('router')) protocol = 'Other';
       if (!protocol) continue;
-      const readings = states.filter(state => /signal|rssi/i.test(state.entity_id || ''))
-        .map(state => signalValue(state.state));
-      const value = readings.find(reading => reading !== null) ??
-        attrs.flatMap(a => [signalValue(a.rssi), signalValue(a.signal_strength)])
-          .find(reading => reading !== null) ?? null;
+      const source = states.find(state => /signal|rssi/i.test(state.entity_id || '') && signalValue(state.state) !== null) ||
+        states.find(state => signalValue(state.attributes?.rssi) !== null || signalValue(state.attributes?.signal_strength) !== null);
+      const value = !source ? null : /signal|rssi/i.test(source.entity_id || '') && signalValue(source.state) !== null ? signalValue(source.state) :
+        signalValue(source.attributes.rssi) ?? signalValue(source.attributes.signal_strength);
       if (!networks[protocol]) networks[protocol] = [];
       networks[protocol].push({
         id: device.id,
         name: this._sanitize(device.name_by_user || device.name || device.id),
         device: this._sanitize(device.name_by_user || device.name || device.id),
-        rssi: value,
+        rssi: value, lastChanged: source?.last_changed || null,
         mac, ip, ssid, connectionType: protocol
       });
     }
@@ -3839,10 +3854,10 @@ class HADeviceHealth extends HTMLElement {
     this._getDevices().forEach((device) => {
       if (device.status === "offline") {
         const deadline = Date.parse(device.offlineSince) + offlineThreshold + 1;
-        if (now >= deadline) this._addAlert("offline", device.name, device.id, "critical");
+        if (now >= deadline) this._addAlert("offline", device.name, device.id, "critical", device.offlineSince);
         else if (Number.isFinite(deadline)) nextOfflineDeadline = Math.min(nextOfflineDeadline, deadline);
       } else if (device.status === "unavailable") {
-        this._addAlert("unavailable", device.name, device.id, "warning");
+        this._addAlert("unavailable", device.name, device.id, "warning", device.lastSeen);
       }
     });
 
@@ -3866,9 +3881,9 @@ class HADeviceHealth extends HTMLElement {
     });
     batteriesByDevice.forEach(battery => {
       if (battery.level <= batteryCritical) {
-        this._addAlert("battery_critical", battery.name, battery.id, "critical");
+        this._addAlert("battery_critical", battery.name, battery.id, "critical", battery.lastChanged);
       } else if (battery.level <= batteryWarning) {
-        this._addAlert("battery_warning", battery.name, battery.id, "warning");
+        this._addAlert("battery_warning", battery.name, battery.id, "warning", battery.lastChanged);
       }
     });
 
@@ -3877,7 +3892,7 @@ class HADeviceHealth extends HTMLElement {
     Object.keys(networks).forEach((protocol) => {
       networks[protocol].forEach((device) => {
         if (device.rssi < -85) {
-          this._addAlert("signal_weak", device.name, device.id, "warning");
+          this._addAlert("signal_weak", device.name, device.id, "warning", device.lastChanged);
         }
       });
     });
@@ -3888,10 +3903,22 @@ class HADeviceHealth extends HTMLElement {
     }
   }
 
-  _addAlert(type, name, id, severity) {
+  // Alert times come from Home Assistant (the state's last_changed), never from
+  // the browser clock, which can be set wrong on a phone.
+  _haNow() {
+    const states = this._hass?.states;
+    if (this._haNowFor !== states) {
+      this._haNowFor = states;
+      this._haNowValue = Object.values(states || {}).reduce((latest, state) => Math.max(latest, Date.parse(state?.last_updated || state?.last_changed) || 0), 0) || null;
+    }
+    return this._haNowValue;
+  }
+
+  _addAlert(type, name, id, severity, since) {
     const alertId = `${type}_${id}`;
     const previous = this._previousAlertEpisodes?.get(alertId);
-    const alert = { type, name, id, severity, timestamp: previous?.timestamp || new Date().toISOString() };
+    const at = Date.parse(since) || this._haNow() || Date.now();
+    const alert = { type, name, id, severity, timestamp: previous?.timestamp || new Date(at).toISOString() };
     this._alertEpisodes.set(alertId, alert);
     if (!this._acknowledgedAlerts.has(alertId)) {
       this._alerts.push(alert);
@@ -4979,9 +5006,12 @@ class HADeviceHealth extends HTMLElement {
         font-size: 13px;
         font-weight: 500;
         color: var(--tc);
-        white-space: nowrap;
         overflow: hidden;
-        text-overflow: ellipsis;
+        overflow-wrap: anywhere;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
       }
 
       .battery-label {
@@ -5623,7 +5653,7 @@ class HADeviceHealth extends HTMLElement {
                     <div class="battery-card">
                       <div class="battery-icon">🔋</div>
                       <div class="battery-info">
-                        <div class="battery-name">${_esc(battery.name)}</div>
+                        <div class="battery-name" title="${_esc(battery.name)}">${_esc(battery.name)}</div>
                         <div class="battery-label">${this._t('lastChanged')}: ${Number.isFinite(Date.parse(battery.lastChanged)) ? _esc(this._historyDate(Date.parse(battery.lastChanged), true)) : '—'}</div>
                       </div>
                       <div class="battery-right">
@@ -5776,7 +5806,7 @@ class HADeviceHealth extends HTMLElement {
               <div class="alert-text">
                 <div class="alert-type">${_esc(this._alertTypeLabel(alert.type).toUpperCase())}</div>
                 <div>${_esc(alert.name)}</div>
-                <div class="alert-time">${this._historyDate(new Date(alert.timestamp).getTime())}</div>
+                <div class="alert-time"><time datetime="${_esc(alert.timestamp)}">${_esc(this._alertTime(alert.timestamp))}</time></div>
               </div>
               <div class="alert-actions">
                 ${this._canAccess('actions', 'visible') && this._canAccess('actions', 'read') && this._canAccess('actions', 'execute') ? `<button class="alert-dismiss" data-alert-id="${_esc(alertId)}">${this._t('dismiss')}</button>` : ''}
@@ -5804,7 +5834,7 @@ class HADeviceHealth extends HTMLElement {
             (alert) =>
               `<div style="padding: 8px 12px; border-left: 3px solid; border-color: ${alert.severity === "critical" ? "var(--ec)" : alert.severity === "warning" ? "var(--wc)" : "var(--pc)"}; margin-bottom: 4px; border-radius: var(--radius-xs); background: var(--bg);">
                 <div style="font-size: 12px; font-weight: 500; color: var(--tc);">${_esc(this._alertTypeLabel(alert.type))} — ${_esc(alert.name)}</div>
-                <div style="font-size: 11px; color: var(--ts); margin-top: 2px;">${this._historyDate(new Date(alert.timestamp).getTime())}</div>
+                <div class="alert-history-time" style="font-size: 11px; color: var(--ts); margin-top: 2px;"><time datetime="${_esc(alert.timestamp)}">${_esc(this._alertTime(alert.timestamp))}</time></div>
               </div>`
           )
           .join("")}

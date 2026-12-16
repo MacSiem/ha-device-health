@@ -19,6 +19,9 @@
 **Fixed**
 
 - The card variant list next to *Add to my dashboard* is now in your language (Kafelek, Kompaktowa, Pełna in Polish) instead of always English.
+- Alert times in **Alerts** and the alert history come from Home Assistant (when the entity last changed), not from the clock of the phone or browser, so a phone with a wrong clock no longer shows a wrong time.
+- Alert times are shorter: in your Home Assistant language and time zone setting, without "GMT+1", and only the time for an alert from today.
+- A long battery name in **Batteries** wraps to two lines instead of being cut off, and the full name shows when you point at it.
 
 
 ## 5.4.2 (2026-12-07)
