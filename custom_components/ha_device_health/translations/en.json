@@ -79,7 +79,7 @@
   "options": {
     "step": {
       "init": {
-        "title": "Device totals",
+        "title": "Device Health settings",
         "description": "Device Health publishes its totals as Home Assistant entities, so you can use them in your own buttons and automations: Problem, Offline devices, Devices with low battery, Devices with problems, Last refresh and a Refresh now button. They hold counts only, never device names. Anyone who can see these entities sees the totals for all devices. Recorder may store their states and statistics. Turning this off removes the entities' current states; recorded data stays until Recorder removes it. The card always respects source permissions.",
         "data": {
           "global_aggregates": "Publish device totals as entities",
@@ -87,7 +87,7 @@
         },
         "data_description": {
           "global_aggregates": "On by default. Turn off to stop publishing the totals.",
-          "battery_threshold": "A battery at or below this level counts as low in the entities and the refresh response. Default 20. The card has its own warning level in the card editor."
+          "battery_threshold": "A battery at or below this level counts as low in the entities, the notifications and the card. It applies instead of the card's own threshold (battery_warning). Default 20."
         }
       }
     }

@@ -2,6 +2,7 @@
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigFlow, OptionsFlow
+from homeassistant.helpers.selector import NumberSelector, NumberSelectorConfig, NumberSelectorMode
 from .const import CONF_BATTERY_THRESHOLD, CONF_GLOBAL_AGGREGATES, DEFAULT_GLOBAL_AGGREGATES, DOMAIN, battery_threshold, global_aggregates
 
 
@@ -32,7 +33,8 @@ class DeviceHealthOptionsFlow(OptionsFlow):
             return self.async_create_entry(title="", data={
                 **self._options_entry.options,
                 CONF_GLOBAL_AGGREGATES: user_input[CONF_GLOBAL_AGGREGATES],
-                CONF_BATTERY_THRESHOLD: user_input.get(CONF_BATTERY_THRESHOLD, battery_threshold(self._options_entry)),
+                # The number selector returns a float; the option is stored as an int.
+                CONF_BATTERY_THRESHOLD: int(round(user_input.get(CONF_BATTERY_THRESHOLD, battery_threshold(self._options_entry)))),
             })
         return self.async_show_form(
             step_id="init",
@@ -42,9 +44,13 @@ class DeviceHealthOptionsFlow(OptionsFlow):
                     default=global_aggregates(self._options_entry),
                 ): bool,
                 # Low battery: level at or below this percentage (20 before 5.4).
+                # A box shows the value; a bare range would render a slider without it.
+                # A stored 0 (allowed before) is shown as the lowest value, 1.
                 vol.Required(
                     CONF_BATTERY_THRESHOLD,
-                    default=battery_threshold(self._options_entry),
-                ): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),
+                    default=max(1, battery_threshold(self._options_entry)),
+                ): NumberSelector(NumberSelectorConfig(
+                    min=1, max=100, step=1, unit_of_measurement="%", mode=NumberSelectorMode.BOX,
+                )),
             }),
         )

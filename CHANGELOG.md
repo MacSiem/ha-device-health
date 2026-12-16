@@ -30,6 +30,7 @@
 - Offline detection, "for X min" and the history period are counted in Home Assistant time as well: a phone clock set hours ahead no longer reports a device offline too early, one set behind no longer reports it too late, and a quiet system with no updates keeps counting.
 - Alert times are shorter: in your Home Assistant language and time zone setting, without "GMT+1", and only the time for an alert from today.
 - A long battery name in **Batteries** wraps to two lines instead of being cut off, and the full name shows when you point at it.
+- Integration options (Settings → Devices & services → Device Health → Configure): the low battery threshold is a number box with "%" (1–100) instead of a slider that did not show its value, its description says it applies to the entities, the notifications and the card (instead of the card's `battery_warning`), and the step is titled "Device Health settings" instead of "Device totals". A saved threshold is kept; a saved 0 shows as 1 and stays in force until you save.
 
 
 ## 5.4.2 (2026-12-07)

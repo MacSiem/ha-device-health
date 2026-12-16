@@ -99,6 +99,34 @@ async def test_battery_threshold_option_defaults_to_20_and_changes_the_count(has
             flow["flow_id"], {CONF_GLOBAL_AGGREGATES: True, CONF_BATTERY_THRESHOLD: 101})
 
 
+async def test_battery_threshold_option_is_a_number_box_with_percent(hass):
+    """The frontend gets a box that shows the value, not a bare slider."""
+    from homeassistant.helpers.selector import NumberSelector
+
+    entry = await _setup(hass, {CONF_GLOBAL_AGGREGATES: True, CONF_BATTERY_THRESHOLD: 0})
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    fields = {str(key): (key, value) for key, value in flow["data_schema"].schema.items()}
+    key, selector = fields[CONF_BATTERY_THRESHOLD]
+    assert isinstance(selector, NumberSelector)
+    number = selector.serialize()["selector"]["number"]
+    assert {name: number[name] for name in ("min", "max", "step", "unit_of_measurement", "mode")} == {
+        "min": 1, "max": 100, "step": 1, "unit_of_measurement": "%", "mode": "box"}
+    # A stored 0 (allowed before) stays in force until saved and shows as 1.
+    assert key.default() == 1
+    assert entry.options[CONF_BATTERY_THRESHOLD] == 0
+    result = await hass.config_entries.options.async_configure(
+        flow["flow_id"], {CONF_GLOBAL_AGGREGATES: True, CONF_BATTERY_THRESHOLD: 25.0})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options[CONF_BATTERY_THRESHOLD] == 25 and type(entry.options[CONF_BATTERY_THRESHOLD]) is int
+    for bad in (0, 101):
+        flow = await hass.config_entries.options.async_init(entry.entry_id)
+        with pytest.raises(Exception):
+            await hass.config_entries.options.async_configure(
+                flow["flow_id"], {CONF_GLOBAL_AGGREGATES: True, CONF_BATTERY_THRESHOLD: bad})
+    assert entry.options[CONF_BATTERY_THRESHOLD] == 25
+
+
 async def test_the_card_reads_the_battery_threshold_of_the_integration(hass, hass_ws_client, hass_read_only_access_token):
     """5.4.3: one threshold. Every user's card counts with the integration option."""
     entry = await _setup(hass, {CONF_GLOBAL_AGGREGATES: True})

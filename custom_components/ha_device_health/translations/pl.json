@@ -79,7 +79,7 @@
   "options": {
     "step": {
       "init": {
-        "title": "Sumy urządzeń",
+        "title": "Ustawienia Device Health",
         "description": "Device Health publikuje swoje sumy jako encje Home Assistant, które możesz użyć we własnych przyciskach i automatyzacjach: Problem, Urządzenia offline, Urządzenia z niską baterią, Urządzenia z problemami, Ostatnie odświeżenie i przycisk Odśwież teraz. Zawierają tylko liczby, nigdy nazw urządzeń. Każdy, kto widzi te encje, widzi sumy dla wszystkich urządzeń. Recorder może zapisywać ich stany i statystyki. Wyłączenie usuwa bieżące stany encji; zapisane dane zostają, dopóki nie usunie ich Recorder. Karta zawsze respektuje uprawnienia do źródeł.",
         "data": {
           "global_aggregates": "Publikuj sumy urządzeń jako encje",
@@ -87,7 +87,7 @@
         },
         "data_description": {
           "global_aggregates": "Domyślnie włączone. Wyłącz, aby przestać publikować sumy.",
-          "battery_threshold": "Bateria na tym poziomie lub niższym liczy się jako niska w encjach i w odpowiedzi odświeżenia. Domyślnie 20. Karta ma własny próg ostrzeżenia w edytorze karty."
+          "battery_threshold": "Bateria na tym poziomie lub niższym liczy się jako niska w encjach, powiadomieniach i w karcie. Obowiązuje zamiast progu karty (battery_warning). Domyślnie 20."
         }
       }
     }
