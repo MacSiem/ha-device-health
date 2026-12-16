@@ -6522,7 +6522,8 @@ ${_FAMILY_RECORD_CSS}
     footer.innerHTML=`<style>footer{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 16px}button,select{min-height:44px;font:inherit;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:8px} :focus-visible{outline:3px solid var(--primary-color);outline-offset:2px}</style><label><select data-device-dashboard-variant></select></label><button type="button" data-device-dashboard-add></button>`;
     const select=footer.querySelector('select');
     select.setAttribute('aria-label',this._lang==='pl'?'Wariant karty na dashboardzie':'Dashboard card variant');
-    for (const variant of ['tile','compact','full']) { const option=document.createElement('option');option.value=variant;option.textContent=variant[0].toUpperCase()+variant.slice(1);select.append(option); }
+    const variantLabels=this._lang==='pl'?{tile:'Kafelek',compact:'Kompaktowa',full:'Pełna'}:{tile:'Tile',compact:'Compact',full:'Full'};
+    for (const variant of ['tile','compact','full']) { const option=document.createElement('option');option.value=variant;option.textContent=variantLabels[variant];select.append(option); }
     select.value=this._placementVariantV53||'compact';
     select.addEventListener('change',()=>{this._placementVariantV53=select.value;this._placementGuardV53?.observe();});
     const button=footer.querySelector('button');button.textContent=this._lang==='pl'?'Dodaj do mojego dashboardu':'Add to my dashboard';

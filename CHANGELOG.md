@@ -16,6 +16,11 @@
 - Tapping **Save** in Feature access or the notification settings twice sends one request.
 - The availability in the device summary shows "— (no device reports its connection yet)" instead of "N/A".
 
+**Fixed**
+
+- The card variant list next to *Add to my dashboard* is now in your language (Kafelek, Kompaktowa, Pełna in Polish) instead of always English.
+
+
 ## 5.4.2 (2026-12-07)
 
 **Changed**
