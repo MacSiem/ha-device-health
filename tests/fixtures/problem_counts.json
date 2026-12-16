@@ -1,0 +1,35 @@
+{
+  "_comment": "5.4.3: one fixture for the integration model (Python) and the card (JS); both must report these totals.",
+  "devices": [
+    {"id": "d1", "name": "Garage"},
+    {"id": "d2", "name": "Hall"},
+    {"id": "d3", "name": "Gate"},
+    {"id": "d4", "name": "Desk"}
+  ],
+  "entities": [
+    {"entity_id": "binary_sensor.d1_link", "device_id": "d1"},
+    {"entity_id": "sensor.d1_battery", "device_id": "d1"},
+    {"entity_id": "binary_sensor.d2_link", "device_id": "d2"},
+    {"entity_id": "sensor.d2_battery", "device_id": "d2"},
+    {"entity_id": "sensor.d2_second_battery", "device_id": "d2"},
+    {"entity_id": "binary_sensor.d3_link", "device_id": "d3"},
+    {"entity_id": "binary_sensor.d4_link", "device_id": "d4"},
+    {"entity_id": "sensor.d4_battery", "device_id": "d4"}
+  ],
+  "states": {
+    "binary_sensor.d1_link": {"state": "off", "attributes": {"device_class": "connectivity"}},
+    "sensor.d1_battery": {"state": "5", "attributes": {"device_class": "battery", "unit_of_measurement": "%"}},
+    "binary_sensor.d2_link": {"state": "on", "attributes": {"device_class": "connectivity"}},
+    "sensor.d2_battery": {"state": "18", "attributes": {"device_class": "battery", "unit_of_measurement": "%"}},
+    "sensor.d2_second_battery": {"state": "50", "attributes": {"device_class": "battery", "unit_of_measurement": "%"}},
+    "binary_sensor.d3_link": {"state": "off", "attributes": {"device_class": "connectivity"}},
+    "binary_sensor.d4_link": {"state": "on", "attributes": {"device_class": "connectivity"}},
+    "sensor.d4_battery": {"state": "25", "attributes": {"device_class": "battery", "unit_of_measurement": "%"}},
+    "sensor.remote_battery": {"state": "12", "attributes": {"unit_of_measurement": "%"}},
+    "sensor.voltage_battery": {"state": "3", "attributes": {"device_class": "battery", "unit_of_measurement": "V"}}
+  },
+  "expected": {
+    "20": {"offline": 2, "low_battery": 3, "problem_devices": 4},
+    "30": {"offline": 2, "low_battery": 4, "problem_devices": 5}
+  }
+}

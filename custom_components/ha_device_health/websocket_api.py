@@ -4,7 +4,7 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
-from .const import DOMAIN
+from .const import DOMAIN, battery_threshold
 
 ACCESS_SIGNAL = f"{DOMAIN}_access_changed"
 from .feature_access import default_feature_access, effective_feature_capabilities, validate_feature_access
@@ -54,6 +54,10 @@ async def access_snapshot(hass, connection):
         # Whether the device totals are published; lets the card explain an absent total.
         result = {'status': 'active', 'revision': policy['revision'], 'features': features, 'can_manage': user.is_admin,
                   'totals': data.get('platforms_loaded') is True}
+        # One low battery threshold (5.4.3): the card counts with the integration's option.
+        entry = hass.config_entries.async_get_entry(entry_id)
+        if entry is not None:
+            result['battery_threshold'] = battery_threshold(entry)
         if user.is_admin:
             result['entry_id'] = entry_id
         return result

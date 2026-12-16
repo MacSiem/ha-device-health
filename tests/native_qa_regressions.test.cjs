@@ -12,7 +12,7 @@ function setup() {
   const state = value => ({ state: value, attributes: { device_class: 'battery', unit_of_measurement: '%' } });
   const hass = { language: 'en', user: { id: 'qa-admin', is_admin: true }, connection: {}, states: {
     'sensor.qa_battery_primary': { entity_id: 'sensor.qa_battery_primary', ...state('10.9') },
-    'sensor.qa_battery_secondary': { entity_id: 'sensor.qa_battery_secondary', ...state('30') },
+    'sensor.qa_battery_secondary': { entity_id: 'sensor.qa_battery_secondary', ...state('20') },
     'switch.qa_plug': { entity_id: 'switch.qa_plug', state: 'on', attributes: {} }
   } };
   return { dom, card, hass };
@@ -123,7 +123,7 @@ test('invalid configured thresholds use the same documented fallback in card sum
       assert.equal(card._alerts.every(a => a.type === 'battery_warning'), true, String(value));
       assert.match(card.shadowRoot.querySelector('.stats').textContent, /2 devices need attention/);
       const generated = card._buildBackgroundAutomationPayloads();
-      assert.equal(generated.automations[0].payload.trigger[0].below, 30);
+      assert.equal(generated.automations[0].payload.trigger[0].below, 20, 'the integration default');
       assert.equal(generated.automations[1].payload.trigger[0].for.minutes, 60);
     }
   } finally { dom.window.close(); }

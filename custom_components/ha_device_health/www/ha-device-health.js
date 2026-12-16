@@ -2123,7 +2123,9 @@ const DH_LAYOUT = {
   fullGrid: {columns:12, min_rows:3, min_columns:6}, fullCardSize:6, compactCardSize:3,
   summary: (hass, config) => dhSummary(hass, config, null),
 };
-const DH_NUMBER_DEFAULTS = {battery_warning:30, battery_critical:10, offline_alert_minutes:60};
+// 5.4.3: one low battery threshold. The default is the integration's (20); with
+// the integration the card counts with its option instead (_lowBattery).
+const DH_NUMBER_DEFAULTS = {battery_warning:20, battery_critical:10, offline_alert_minutes:60};
 // An unknown `variant` fell back to the 5.3 layout (full, or compact for compact: true).
 const dhLayoutInput = config => config && typeof config === 'object' && config.variant !== undefined && !LAYOUT.VARIANTS.includes(config.variant) ? Object.fromEntries(Object.entries(config).filter(([key]) => key !== 'variant')) : config;
 const dhPl = hass => String(hass?.language || hass?.locale?.language || '').startsWith('pl');
@@ -2510,7 +2512,8 @@ class HADeviceHealth extends HTMLElement {
         levelWorstFirst: "Lowest first",
         batteryHealthSummary: "Battery Health Summary",
         lastChanged: "Last changed",
-        networkDevices: "Devices",
+        networkDevices: "{protocol} Devices",
+        networkOtherDevices: "Other Devices",
         signalStrengthDist: "Signal Strength Distribution",
         activeAlerts: "Active Alerts",
         noActiveAlerts: "No active alerts",
@@ -2620,7 +2623,8 @@ class HADeviceHealth extends HTMLElement {
         levelWorstFirst: "Najsłabsze najpierw",
         batteryHealthSummary: "Podsumowanie stanu baterii",
         lastChanged: "Ostatnio zmienione",
-        networkDevices: "Urządzenia",
+        networkDevices: "Urządzenia {protocol}",
+        networkOtherDevices: "Inne urządzenia",
         signalStrengthDist: "Rozkład siły sygnału (dBm)",
         activeAlerts: "Aktywne alerty",
         noActiveAlerts: "Brak aktywnych alertów",
@@ -2989,6 +2993,9 @@ class HADeviceHealth extends HTMLElement {
       if (changed) {
         if (this._canAccess('diagnostics', 'visible') && this._canAccess('diagnostics', 'read')) this._loadRegistries();
         this._render();
+      } else if (oldAccess?.battery_threshold !== access.battery_threshold) {
+        // The integration's low battery threshold changed: count again.
+        this._generateAlerts(); this._render();
       } else if (oldAccess?.totals !== access.totals && this._isSmall()) this._render();
       return true;
     } catch (_) {
@@ -3009,15 +3016,31 @@ class HADeviceHealth extends HTMLElement {
     const rows = Object.entries(operations).flatMap(([feature, types]) => types.map(operation => {
       const rule = this._accessPolicy.policy.features?.[feature]?.[operation] || {mode:'inherit'};
       const id = `${feature}-${operation}`;
-      return `<label>${names[feature]} · ${names[operation]} <select data-access-rule="${id}">${['inherit','household','admin','selected_users'].map(mode=>`<option value="${mode}" ${rule.mode === mode ? 'selected' : ''}>${names[mode]}</option>`).join('')}</select><span>${pl ? 'Identyfikatory użytkowników, po jednym w wierszu' : 'User IDs, one per line'}</span><textarea data-access-users="${id}" rows="2">${_esc((rule.user_ids || []).join('\n'))}</textarea></label>`;
+      return `<div class="access-rule"><label>${names[feature]} · ${names[operation]} <select data-access-rule="${id}">${['inherit','household','admin','selected_users'].map(mode=>`<option value="${mode}" ${rule.mode === mode ? 'selected' : ''}>${names[mode]}</option>`).join('')}</select></label>${this._renderAccessUsers(id, rule.user_ids || [], rule.mode !== 'selected_users')}</div>`;
     })).join('');
     return `<section class="access-policy"><h3>${pl ? 'Dostęp do funkcji' : 'Feature access'}</h3><p>${pl ? 'Ograniczenia działają w ramach uprawnień Home Assistant.' : 'Restrictions apply within Home Assistant permissions.'}</p><div class="access-policy-rows">${rows}</div>${this._accessPolicyError ? `<p role="alert">${_esc(this._accessPolicyError)}</p>` : ''}<button type="button" class="access-save">${pl ? 'Zapisz' : 'Save'}</button><button type="button" class="access-cancel">${pl ? 'Anuluj' : 'Cancel'}</button></section>`;
+  }
+
+  // 5.4.3: "Selected users" are chosen by name from the Home Assistant users
+  // (config/auth/list, administrators only). Without that list the IDs are
+  // typed, with where Home Assistant shows them.
+  _renderAccessUsers(id, chosen, hidden) {
+    const pl = this._lang === 'pl';
+    const users = this._accessUsers;
+    if (!Array.isArray(users)) return `<label class="access-users" data-access-users-for="${id}"${hidden ? ' hidden' : ''}>${pl ? 'Wybrani użytkownicy: identyfikatory, po jednym w wierszu' : 'Selected users: user IDs, one per line'}<textarea data-access-users="${id}" rows="2">${_esc(chosen.join('\n'))}</textarea><small>${pl ? 'Nie udało się odczytać listy użytkowników Home Assistant. Identyfikator użytkownika: Ustawienia → Osoby → zakładka Użytkownicy (widoczna w trybie zaawansowanym) → użytkownik.' : 'The list of Home Assistant users could not be read. A user ID: Settings → People → Users tab (shown in advanced mode) → the user.'}</small></label>`;
+    const known = new Set(users.map(user => user.id));
+    const rows = [...users.map(user => [user.id, user.name]), ...chosen.filter(userId => !known.has(userId)).map(userId => [userId, `${userId} (${pl ? 'nie ma już takiego użytkownika' : 'no longer a user'})`])];
+    return `<fieldset class="access-users" data-access-user-list="${id}" data-access-users-for="${id}"${hidden ? ' hidden' : ''}><legend>${pl ? 'Wybrani użytkownicy' : 'Selected users'}</legend>${rows.length ? rows.map(([userId, name]) => `<label><input type="checkbox" value="${_esc(userId)}"${chosen.includes(userId) ? ' checked' : ''}> ${_esc(name)}</label>`).join('') : `<p>${pl ? 'Brak użytkowników.' : 'No users.'}</p>`}</fieldset>`;
   }
 
   _bindAccessManagement() {
     this.shadowRoot.querySelector('.access-manage')?.addEventListener('click', () => this._openAccessManagement());
     this.shadowRoot.querySelector('.access-cancel')?.addEventListener('click', () => { this._accessPolicy = null; this._accessPolicyError = ''; this._render(); });
     this.shadowRoot.querySelector('.access-save')?.addEventListener('click', () => this._saveAccessManagement());
+    for (const select of this.shadowRoot.querySelectorAll('[data-access-rule]')) select.addEventListener('change', () => {
+      const users = this.shadowRoot.querySelector(`[data-access-users-for="${select.dataset.accessRule}"]`);
+      if (users) users.hidden = select.value !== 'selected_users';
+    });
   }
 
   async _openAccessManagement() {
@@ -3025,7 +3048,12 @@ class HADeviceHealth extends HTMLElement {
     if (this._accessOpening || hass?.user?.is_admin !== true || this._access?.can_manage !== true || !entryId) return;
     this._accessOpening = true;
     try {
+      const users = Promise.resolve().then(() => hass.callWS({type:'config/auth/list'})).then(list => Array.isArray(list)
+        ? list.filter(user => user && typeof user.id === 'string' && !user.system_generated && user.is_active !== false)
+          .map(user => ({id:user.id, name:String(user.name || user.username || user.id)})).sort((a, b) => a.name.localeCompare(b.name))
+        : null, () => null);
       const result = await hass.callWS({type:'ha_device_health/policy/get', entry_id:entryId}).finally(() => { this._accessOpening = false; });
+      this._accessUsers = await users;
       if (epoch !== this._accessEpoch || !this._sameReadSession(session, this._readSession())) return;
       if (!result?.policy?.features || !Number.isInteger(result.revision)) throw new Error('invalid_policy');
       this._accessPolicy = result;
@@ -3051,7 +3079,11 @@ class HADeviceHealth extends HTMLElement {
     for (const select of this.shadowRoot.querySelectorAll('[data-access-rule]')) {
       const [feature, operation] = select.dataset.accessRule.split('-');
       const rule = {mode:select.value};
-      if (rule.mode === 'selected_users') rule.user_ids = this.shadowRoot.querySelector(`[data-access-users="${select.dataset.accessRule}"]`).value.split('\n').map(id=>id.trim()).filter(Boolean);
+      if (rule.mode === 'selected_users') {
+        const list = this.shadowRoot.querySelector(`[data-access-user-list="${select.dataset.accessRule}"]`);
+        rule.user_ids = list ? [...list.querySelectorAll('input:checked')].map(input => input.value)
+          : this.shadowRoot.querySelector(`[data-access-users="${select.dataset.accessRule}"]`).value.split('\n').map(id=>id.trim()).filter(Boolean);
+      }
       (features[feature] ||= {})[operation] = rule;
     }
     try {
@@ -3180,12 +3212,12 @@ class HADeviceHealth extends HTMLElement {
       unknown: ['Unknown', 'Nieznane'], missing: ['Requested entities without returned records', 'Żądane encje bez zwróconych rekordów'],
       invalid: ['Rejected records', 'Odrzucone rekordy'], entities: ['Requested sources', 'Żądane źródła'],
       battery: ['Battery sample', 'Próbka baterii'], reported_available: ['Entity reported a state', 'Encja zgłosiła stan'],
-      reported_unknown: ['Entity reported unknown', 'Encja zgłosiła unknown'], reported_unavailable: ['Entity reported unavailable', 'Encja zgłosiła unavailable'],
+      reported_unknown: ['Entity reported unknown', 'Encja zgłosiła stan „nieznany”'], reported_unavailable: ['Entity reported unavailable', 'Encja zgłosiła stan „niedostępne”'],
       connection: ['Measured connection state', 'Zmierzony stan połączenia'],
       details: ['Selected record', 'Wybrany rekord'], select: ['Select a mark or a Data row to inspect its exact value.', 'Wybierz punkt lub wiersz danych, aby sprawdzić dokładną wartość.'],
       queriedUntil: ['Read through (UTC)', 'Odczytano do (UTC)'], queries: ['Completed daily queries', 'Ukończone zapytania dobowe'],
       time: ['Recorded at', 'Czas zapisu'], value: ['Value / state', 'Wartość / stan'], events: ['Entity availability and measured connection events', 'Zdarzenia dostępności encji i zmierzonego połączenia'],
-      eventNote: ['Entity unknown/unavailable is not evidence that the physical device was offline.', 'Stan unknown/unavailable encji nie dowodzi niedostępności fizycznego urządzenia.'],
+      eventNote: ['Entity unknown/unavailable is not evidence that the physical device was offline.', 'Stan encji „nieznany” lub „niedostępne” nie dowodzi niedostępności fizycznego urządzenia.'],
       recordPrevious: ['Previous record', 'Poprzedni rekord'], recordNext: ['Next record', 'Następny rekord'],
       snapshot: ['Current state snapshot — separate from Recorder history.', 'Bieżący stan — osobno od historii Recorder.'],
       page: ['Page', 'Strona'], previous: ['Previous', 'Poprzednia'], next: ['Next', 'Następna'],
@@ -3360,7 +3392,7 @@ class HADeviceHealth extends HTMLElement {
       const key = JSON.stringify([row.entityId, kind]);
       if (!lanes.has(key)) lanes.set(key, { previous: null, active: null });
       const lane = lanes.get(key);
-      const negative = kind === 'battery_low' ? row.value <= this._config.battery_warning
+      const negative = kind === 'battery_low' ? row.value <= this._lowBattery()
         : kind === 'measured_connection' ? ['off', 'not_home'].includes(row.state) : row.kind !== 'reported_available';
       if (negative && !lane.active) {
         const episode = { id: JSON.stringify([row.entityId, kind, row.utc]), entityId: row.entityId, kind,
@@ -3383,7 +3415,7 @@ class HADeviceHealth extends HTMLElement {
     this._historyEpisodePage = Math.max(0, Math.min(this._historyEpisodePage, pages - 1));
     const visible = episodes.slice(this._historyEpisodePage * 50, (this._historyEpisodePage + 1) * 50);
     return `<details class="history-episodes" ${this._historyEpisodesOpen ? 'open' : ''}><summary>${this._ht('episodes')}: ${episodes.length}</summary>
-      <p>${this._ht('episodeNote')}</p><p>${this._ht('batteryEpisodeThreshold')}: ≤ ${_esc(dhPercent(this._hass, this._config.battery_warning, 1))}.</p><ol>${visible.map(episode=>`<li><strong>${_esc(this._ht(episode.kind))}</strong><span>${_esc(episode.entityId)}</span>
+      <p>${this._ht('episodeNote')}</p><p>${this._ht('batteryEpisodeThreshold')}: ≤ ${_esc(dhPercent(this._hass, this._lowBattery(), 1))}.</p><ol>${visible.map(episode=>`<li><strong>${_esc(this._ht(episode.kind))}</strong><span>${_esc(episode.entityId)}</span>
       <span>${_esc(this._ht(episode.startEvidence))}</span><time datetime="${_esc(episode.start)}">${_esc(this._historyDate(episode.startTime))} · ${_esc(episode.start)}</time>
       <strong>${_esc(this._ht(episode.status))}</strong>${episode.end ? `<time datetime="${_esc(episode.end)}">${_esc(this._historyDate(episode.endTime))} · ${_esc(episode.end)}</time><span>${this._ht('observedSpan')}: ${_esc(episode.observedSeconds)} s</span>` : ''}</li>`).join('')}</ol>
       ${pages > 1 ? `<div class="history-controls"><button type="button" class="history-episode-prev" ${this._historyEpisodePage === 0 ? 'disabled' : ''}>${this._ht('previous')}</button><span>${this._ht('page')} ${this._historyEpisodePage+1} / ${pages}</span><button type="button" class="history-episode-next" ${this._historyEpisodePage === pages-1 ? 'disabled' : ''}>${this._ht('next')}</button></div>` : ''}</details>`;
@@ -3482,22 +3514,19 @@ class HADeviceHealth extends HTMLElement {
   }
 
   _historyDate(time, dateOnly = false) {
+    if (!dateOnly) return this._alertTime(time);
     const locale = this._hass?.locale || {};
     const system = new Intl.DateTimeFormat().resolvedOptions();
     const language = locale.language || this._hass?.language || system.locale || 'en';
     const dateLanguage = locale.date_format === 'system' ? system.locale : language;
-    const clockLanguage = locale.time_format === 'system' ? system.locale : language;
-    const zone = this._displayZone();
-    const date = new Intl.DateTimeFormat(dateLanguage, {timeZone:zone, year:'numeric', month:'2-digit', day:'2-digit'}).format(time);
-    if (dateOnly) return date;
-    const hourCycle = locale.time_format === '12' ? 'h12' : locale.time_format === '24' ? 'h23' : undefined;
-    const clock = new Intl.DateTimeFormat(clockLanguage, {timeZone:zone, hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle, timeZoneName:'shortOffset'}).format(time);
-    return `${date}, ${clock}`;
+    return new Intl.DateTimeFormat(dateLanguage, {timeZone:this._displayZone(), year:'numeric', month:'2-digit', day:'2-digit'}).format(time);
   }
 
-  // Alert times: HA language and time zone, no offset; only the time for today.
+  // Times shown in the card (alerts, devices, Recorder history): HA language and
+  // time zone, only the time for today, no "GMT+1". The offset is added only
+  // for a time that occurs twice when the clocks go back, so both stay apart.
   _alertTime(timestamp) {
-    const time = Date.parse(timestamp);
+    const time = typeof timestamp === 'number' ? timestamp : Date.parse(timestamp);
     if (!Number.isFinite(time)) return '—';
     const locale = this._hass?.locale || {};
     const system = new Intl.DateTimeFormat().resolvedOptions();
@@ -3505,14 +3534,26 @@ class HADeviceHealth extends HTMLElement {
     const zone = this._displayZone();
     const day = value => new Intl.DateTimeFormat('en-CA', {timeZone:zone, year:'numeric', month:'2-digit', day:'2-digit'}).format(value);
     const hourCycle = locale.time_format === '12' ? 'h12' : locale.time_format === '24' ? 'h23' : undefined;
-    const clock = new Intl.DateTimeFormat(locale.time_format === 'system' ? system.locale : language, {timeZone:zone, hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle}).format(time);
+    const wall = value => new Intl.DateTimeFormat('en-CA', {timeZone:zone, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'}).format(value);
+    const repeated = [-3600000, -1800000, 1800000, 3600000].some(shift => wall(time + shift) === wall(time));
+    // Like Home Assistant's own times: "5:22:30 PM" on a 12-hour clock, "17:01:05" on 24 hours.
+    const clockLanguage = locale.time_format === 'system' ? system.locale : language;
+    const clockOptions = {timeZone:zone, hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle, ...(repeated ? {timeZoneName:'shortOffset'} : {})};
+    const twelve = ['h11', 'h12'].includes(new Intl.DateTimeFormat(clockLanguage, clockOptions).resolvedOptions().hourCycle);
+    const clock = new Intl.DateTimeFormat(clockLanguage, {...clockOptions, hour:twelve ? 'numeric' : '2-digit'}).format(time);
     // Only the time when HA's latest update and this device agree it is today.
     if (day(time) === day(this._haClock()) && day(time) === day(Date.now())) return clock;
     return `${new Intl.DateTimeFormat(locale.date_format === 'system' ? system.locale : language, {timeZone:zone, year:'numeric', month:'numeric', day:'numeric'}).format(time)}, ${clock}`;
   }
 
+  // Home Assistant's own words for the two special states (5.4.3).
+  _stateWord(state) {
+    const words = this._lang === 'pl' ? {unknown:'nieznany', unavailable:'niedostępne'} : {};
+    return words[state] || state;
+  }
+
   _historyRowText(row) {
-    return `${this._historyDate(row.time)} · ${row.entityId} · ${this._ht(row.kind)} · ${row.value === null ? `${row.state}${row.unit ? ' '+row.unit : ''}` : dhMeasure(this._hass, row.value, row.unit)}`;
+    return `${this._historyDate(row.time)} · ${row.entityId} · ${this._ht(row.kind)} · ${row.value === null ? `${this._stateWord(row.state)}${row.unit ? ' '+row.unit : ''}` : dhMeasure(this._hass, row.value, row.unit)}`;
   }
 
   _renderDeviceHistory() {
@@ -3553,7 +3594,7 @@ class HADeviceHealth extends HTMLElement {
           const gap=prev && rows.some(event=>event.entityId===row.entityId && event.kind!=="battery" && event.time>prev.time && event.time<=row.time);
           return !prev || gap ? `M${x(row.time)} ${y(row.value)}` : `H${x(row.time)} V${y(row.value)}`;
         }).join(' ');
-        const threshold=unit==='%' ? `<path class="history-threshold" d="M10 ${y(this._config.battery_warning)}H90" stroke="var(--warning-color,#b45309)" stroke-dasharray="2 2" fill="none" vector-effect="non-scaling-stroke"/>` : '';
+        const threshold=unit==='%' ? `<path class="history-threshold" d="M10 ${y(this._lowBattery())}H90" stroke="var(--warning-color,#b45309)" stroke-dasharray="2 2" fill="none" vector-effect="non-scaling-stroke"/>` : '';
         visualization += `<figure class="history-figure"><figcaption>${_esc(group[0].entityId)} · ${_esc(unit)} <small>${this._ht('points')}</small></figcaption>
           <div class="history-plot"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M10 15H90 M10 50H90 M10 85H90" stroke="var(--divider-color,#aaa)" fill="none" vector-effect="non-scaling-stroke"/>${threshold}<path class="history-step-line" d="${path}" stroke="var(--primary-color,#2563eb)" fill="none" vector-effect="non-scaling-stroke"/></svg>
           <span class="history-axis history-axis-top">${_esc(dhMeasure(this._hass, max, unit))}</span><span class="history-axis history-axis-bottom">${_esc(dhMeasure(this._hass, min, unit))}</span>
@@ -3563,7 +3604,7 @@ class HADeviceHealth extends HTMLElement {
       const events=rows.filter(row=>row.kind!=='battery');
       if (events.length) visualization+=`<figure class="history-figure"><figcaption>${this._ht('events')}</figcaption><p>${this._ht('eventNote')}</p><div class="history-plot history-events">${events.map((row,i)=>mark(row,x(row.time),18+(i%4)*20)).join('')}</div><div class="history-dates"><span>${_esc(this._historyDate(result.start))}</span><span>${_esc(this._historyDate(result.end))}</span></div></figure>`;
     } else if (rows.length) {
-      visualization=`<ol class="history-data">${rows.map(row=>`<li><button type="button" data-history-row="${_esc(row.id)}" aria-pressed="${row.id===this._historySelected}"><time datetime="${_esc(row.utc)}">${_esc(this._historyDate(row.time))}</time><strong>${_esc(this._ht(row.kind))}</strong><span>${_esc(row.entityId)}</span><span>${_esc(row.value===null ? `${row.state} ${row.unit || ''}`.trim() : dhMeasure(this._hass, row.value, row.unit))}</span></button></li>`).join('')}</ol>`;
+      visualization=`<ol class="history-data">${rows.map(row=>`<li><button type="button" data-history-row="${_esc(row.id)}" aria-pressed="${row.id===this._historySelected}"><time datetime="${_esc(row.utc)}">${_esc(this._historyDate(row.time))}</time><strong>${_esc(this._ht(row.kind))}</strong><span>${_esc(row.entityId)}</span><span>${_esc(row.value===null ? `${this._stateWord(row.state)} ${row.unit || ''}`.trim() : dhMeasure(this._hass, row.value, row.unit))}</span></button></li>`).join('')}</ol>`;
     }
     return `<section class="device-history" aria-label="${this._ht('title')}">
       <h3>${this._ht('title')}</h3><p>${this._ht('caveat')}</p>${this._historyDevice==='@area' ? `<p class="history-area-scope">${this._lang==='pl'?'Trend encji należących obecnie do wybranego obszaru. Historia zmian przypisania obszarów nie jest dostępna: wcześniejsze przypisania są nieznane. Encje bez urządzenia oraz pominięte lub nieczytelne nie są wliczane.':'Trend for entities currently assigned to this area. Historical area assignments are unavailable: earlier assignments are unknown. Entities without a device, omitted or unreadable are excluded.'}</p>` : ''}
@@ -3659,7 +3700,7 @@ class HADeviceHealth extends HTMLElement {
     const pl=this._lang==='pl';
     const span=result.end-result.start;
     const timeline=[...new Set(intervals.map(p=>p.entityId))].map(id=>`<div class="coverage-lane"><span>${_esc(id)}</span><div class="coverage-timeline" role="img" aria-label="${_esc(id)} · ${pl?'oś zapisanych przedziałów; szczegóły poniżej':'recorded intervals; details below'}">${intervals.filter(p=>p.entityId===id).map(p=>`<span class="coverage-interval ${p.state}" style="left:${100*(p.start-result.start)/span}%;width:${100*(p.end-p.start)/span}%" title="${_esc(p.entityId)} · ${_esc(this._historyDate(p.start))} – ${_esc(this._historyDate(p.end))}"></span>`).join('')}</div></div>`).join('');
-    return `<section class="history-coverage"><h4>${pl?'Przedziały pomiędzy zapisami łączności':'Intervals between recorded connection states'}</h4><p>${pl?'Tylko od jednej zapisanej obserwacji łączności do następnej dla tej samej encji, po pełnym odczycie. Stan pomiędzy nimi wynika z ostatniego zapisu; nie dowodzi ciągłości Recorder ani fizycznej dostępności urządzenia. Przed pierwszą i po ostatniej obserwacji oraz po unknown/unavailable: nieznane. Pokrycie stanów i historia przypisań obszarów to osobne ograniczenia.':'Only between consecutive recorded connection observations of the same entity, after a complete read. The preceding recorded state is carried between observations; this does not prove continuous Recorder coverage or physical device availability. Before the first and after the last observation, and after unknown/unavailable: unknown. State coverage and historical area assignments are separate limitations.'}</p>${timeline}${intervals.length ? `<ol>${intervals.map(period=>`<li>${_esc(period.entityId)} · ${period.state==='off'?(pl?'rozłączony':'disconnected'):(pl?'połączony':'connected')} · ${_esc(this._historyDate(period.start))} – ${_esc(this._historyDate(period.end))}</li>`).join('')}</ol>` : `<p>${pl?'Brak potwierdzonych przedziałów; pokrycie nieznane.':'No bounded intervals; coverage unknown.'}</p>`}</section>`;
+    return `<section class="history-coverage"><h4>${pl?'Przedziały pomiędzy zapisami łączności':'Intervals between recorded connection states'}</h4><p>${pl?'Tylko od jednej zapisanej obserwacji łączności do następnej dla tej samej encji, po pełnym odczycie. Stan pomiędzy nimi wynika z ostatniego zapisu; nie dowodzi ciągłości Recorder ani fizycznej dostępności urządzenia. Przed pierwszą i po ostatniej obserwacji oraz po stanie „nieznany” lub „niedostępne”: nieznane. Pokrycie stanów i historia przypisań obszarów to osobne ograniczenia.':'Only between consecutive recorded connection observations of the same entity, after a complete read. The preceding recorded state is carried between observations; this does not prove continuous Recorder coverage or physical device availability. Before the first and after the last observation, and after unknown/unavailable: unknown. State coverage and historical area assignments are separate limitations.'}</p>${timeline}${intervals.length ? `<ol>${intervals.map(period=>`<li>${_esc(period.entityId)} · ${period.state==='off'?(pl?'rozłączony':'disconnected'):(pl?'połączony':'connected')} · ${_esc(this._historyDate(period.start))} – ${_esc(this._historyDate(period.end))}</li>`).join('')}</ol>` : `<p>${pl?'Brak potwierdzonych przedziałów; pokrycie nieznane.':'No bounded intervals; coverage unknown.'}</p>`}</section>`;
   }
 
   _historyWeekComparison(result) {
@@ -3846,8 +3887,8 @@ class HADeviceHealth extends HTMLElement {
     this._alertEpisodes = new Map();
     const now = this._haClock();
     const offlineThreshold = this._config.offline_alert_minutes * 60 * 1000;
-    const batteryWarning = this._config.battery_warning;
-    const batteryCritical = this._config.battery_critical;
+    const batteryWarning = this._lowBattery();
+    const batteryCritical = this._criticalBattery();
 
     // Time passing is itself a producer: schedule only the nearest pending
     // offline deadline, instead of waiting for another sensor state change.
@@ -3965,9 +4006,19 @@ class HADeviceHealth extends HTMLElement {
     return colors[status] || "#94A3B8";
   }
 
+  // One low battery threshold (5.4.3): the integration's option when it is
+  // installed, so the card, its small sizes, the entities and the notifications
+  // agree; the card's own battery_warning only for the card on its own.
+  _lowBattery() {
+    const threshold = this._access?.battery_threshold;
+    return this._accessMode === 'ready' && Number.isFinite(threshold) && threshold >= 0 && threshold <= 100 ? threshold : this._config.battery_warning;
+  }
+
+  _criticalBattery() { return Math.min(this._config.battery_critical, this._lowBattery()); }
+
   _getBatteryColor(level) {
-    if (level <= this._config.battery_critical) return "#EF4444";
-    if (level <= this._config.battery_warning) return "#F59E0B";
+    if (level <= this._criticalBattery()) return "#EF4444";
+    if (level <= this._lowBattery()) return "#F59E0B";
     return "#10B981";
   }
 
@@ -4018,7 +4069,7 @@ class HADeviceHealth extends HTMLElement {
   }
 
   _buildBackgroundAutomationPayloads() {
-    const batteryWarning = this._getConfigNumber("battery_warning", 30);
+    const batteryWarning = this._lowBattery();
     const offlineMinutes = this._getConfigNumber("offline_alert_minutes", 60);
     const detectedBatteryEntityIds = this._getDetectedBatteryEntityIds();
     const batteryEntityIds = detectedBatteryEntityIds.slice(0, 150);
@@ -4290,13 +4341,13 @@ class HADeviceHealth extends HTMLElement {
       title:'Powiadomienia o problemach', intro:'Device Health wysyła jedno powiadomienie w Home Assistant, gdy urządzenie jest offline dłużej niż 60 minut lub ma niską baterię (próg z opcji integracji). Powiadomienie znika, gdy wszystko wróci do normy.',
       open:'Ustawienia powiadomień', adminOnly:'Tylko administrator może zmieniać powiadomienia.', noIntegration:'Powiadomienia wymagają integracji Device Health (Ustawienia → Urządzenia oraz usługi).',
       offline:'Urządzenie offline dłużej niż 60 minut', low_battery:'Niska bateria', persistent:'Powiadomienie w Home Assistant', phones:'Telefony i inne usługi notify', noPhones:'Brak usług notify. Zainstaluj aplikację Home Assistant na telefonie, aby wysyłać na telefon.',
-      missing:'nie znaleziono, będzie pominięta', save:'Zapisz', test:'Wyślij powiadomienie testowe', close:'Zamknij', saved:'Zapisano.', loadFailed:'Nie udało się odczytać ustawień powiadomień. Spróbuj ponownie.', saveFailed:'Nie zapisano ustawień. Sprawdź uprawnienia i spróbuj ponownie.',
+      missing:'nie znaleziono, będzie pominięta', save:'Zapisz', test:'Zapisz i wyślij test', testNote:'Test najpierw zapisuje ustawienia powyżej, potem wysyła na wybrane kanały.', close:'Zamknij', saved:'Zapisano.', loadFailed:'Nie udało się odczytać ustawień powiadomień. Spróbuj ponownie.', saveFailed:'Nie zapisano ustawień. Sprawdź uprawnienia i spróbuj ponownie.',
       testSent:'Wysłano: {delivered}.', testSkipped:'Pominięto (brak usługi): {skipped}.', testFailed:'Nie udało się wysłać: {failed}.', testNone:'Nic nie wysłano: włącz co najmniej jeden kanał.', busy:'Trwa…'
     } : {
       title:'Problem notifications', intro:'Device Health sends one Home Assistant notification when a device is offline for more than 60 minutes or has a low battery (threshold from the integration options). The notification is removed when everything is fine again.',
       open:'Notification settings', adminOnly:'Only an administrator can change notifications.', noIntegration:'Notifications need the Device Health integration (Settings → Devices & services).',
       offline:'Device offline for more than 60 minutes', low_battery:'Low battery', persistent:'Notification in Home Assistant', phones:'Phones and other notify services', noPhones:'No notify services. Install the Home Assistant app on a phone to send notifications to it.',
-      missing:'not found, will be skipped', save:'Save', test:'Send test notification', close:'Close', saved:'Saved.', loadFailed:'Could not read the notification settings. Try again.', saveFailed:'Settings were not saved. Check permissions and try again.',
+      missing:'not found, will be skipped', save:'Save', test:'Save and send a test', testNote:'The test saves the settings above first, then sends to the chosen channels.', close:'Close', saved:'Saved.', loadFailed:'Could not read the notification settings. Try again.', saveFailed:'Settings were not saved. Check permissions and try again.',
       testSent:'Sent: {delivered}.', testSkipped:'Skipped (service missing): {skipped}.', testFailed:'Could not send: {failed}.', testNone:'Nothing was sent: turn on at least one channel.', busy:'Working…'
     };
     return text[key];
@@ -4323,7 +4374,7 @@ class HADeviceHealth extends HTMLElement {
       ${box('data-notify-event="low_battery"', draft.events.low_battery, this._nt('low_battery'))}
       ${box('data-notify-persistent', draft.persistent, this._nt('persistent'))}
       <p class="dh-notify-label">${this._nt('phones')}</p>${phones}</fieldset>
-      <div class="dh-notify-actions"><button type="button" class="dh-notify-save"${busy ? ' disabled' : ''}>${this._nt('save')}</button><button type="button" class="dh-notify-test"${busy ? ' disabled' : ''}>${this._nt('test')}</button><button type="button" class="dh-notify-close"${busy ? ' disabled' : ''}>${this._nt('close')}</button></div>${status}</section>`;
+      <div class="dh-notify-actions"><button type="button" class="dh-notify-save"${busy ? ' disabled' : ''}>${this._nt('save')}</button><button type="button" class="dh-notify-test"${busy ? ' disabled' : ''}>${this._nt('test')}</button><button type="button" class="dh-notify-close"${busy ? ' disabled' : ''}>${this._nt('close')}</button></div><p class="dh-notify-note">${this._nt('testNote')}</p>${status}</section>`;
   }
 
   _bindNotificationSettings() {
@@ -4363,12 +4414,16 @@ class HADeviceHealth extends HTMLElement {
         if (result?.settings) this._notifyDraft = JSON.parse(JSON.stringify(result.settings));
         this._notifyStatus = this._nt('saved');
       } else {
+        // 5.4.3: the test goes to the saved settings, so what is shown is saved first.
+        const saved = await hass.callWS({type:'ha_device_health/notifications/set', settings:JSON.parse(JSON.stringify(this._notifyDraft))});
+        if (epoch !== this._accessEpoch) return;
+        if (saved?.settings) this._notifyDraft = JSON.parse(JSON.stringify(saved.settings));
         const result = await hass.callWS({type:'ha_device_health/notifications/test'});
         if (epoch !== this._accessEpoch) return;
-        const parts = [];
+        const parts = [this._nt('saved')];
         const labels = {delivered:'testSent', skipped:'testSkipped', failed:'testFailed'};
         for (const [key, label] of Object.entries(labels)) if (Array.isArray(result?.[key]) && result[key].length) parts.push(this._nt(label).replace('{' + key + '}', result[key].join(', ')));
-        this._notifyStatus = parts.length ? parts.join(' ') : this._nt('testNone');
+        this._notifyStatus = parts.length > 1 ? parts.join(' ') : `${parts[0]} ${this._nt('testNone')}`;
       }
     } catch (_) {
       if (epoch !== this._accessEpoch) return;
@@ -4589,13 +4644,15 @@ class HADeviceHealth extends HTMLElement {
     const batteries = this._getBatteryDevices().filter(b=>this._inArea(this._entityArea(b.id)));
     const offline = devices.filter(device => device.status === 'offline');
     const lowByDevice = new Map();
-    for (const battery of batteries.filter(b => b.level <= this._config.battery_warning)) {
-      const id=this._entityRegistry.get(battery.id)?.device_id || battery.id;
+    for (const battery of batteries.filter(b => b.level <= this._lowBattery())) {
+      // Like the integration: one registered device, else the sensor itself.
+      const deviceId=this._entityRegistry.get(battery.id)?.device_id;
+      const id=this._deviceRegistry.has(deviceId) ? deviceId : battery.id;
       if (!lowByDevice.has(id) || lowByDevice.get(id).level > battery.level) lowByDevice.set(id,battery);
     }
     const problems = new Set([...offline.map(device => device.id), ...lowByDevice.keys()]).size;
     return {available:true, source:'card', problems, offline:offline.length, low:lowByDevice.size,
-      critical:[...lowByDevice.values()].some(battery => battery.level <= this._config.battery_critical),
+      critical:[...lowByDevice.values()].some(battery => battery.level <= this._criticalBattery()),
       uncertain:devices.some(device => ['unknown','unavailable'].includes(device.status)), devices:devices.length};
   }
 
@@ -5511,7 +5568,7 @@ class HADeviceHealth extends HTMLElement {
       : `— <span class="dh-unknown-reason">(${this._lang === 'pl' ? 'żadne urządzenie nie zgłasza jeszcze stanu połączenia' : 'no device reports its connection yet'})</span>`;
 
     const batteryNeedingAttention = new Set(batteries
-      .filter(battery => battery.level <= this._config.battery_warning)
+      .filter(battery => battery.level <= this._lowBattery())
       .map(battery => this._deviceRegistry.get(this._entityRegistry.get(battery.id)?.device_id)?.id || battery.id)).size;
 
     let html = `
@@ -5654,7 +5711,7 @@ class HADeviceHealth extends HTMLElement {
           <div class="stats">
             ${this._t('batteryHealthSummary')}: ${this._registryIdentityUnknown() ? '—' : dhCount(batteryNeedingAttention, this._lang === 'pl', this._lang === 'pl' ? {one:'urządzenie wymaga uwagi', few:'urządzenia wymagają uwagi', many:'urządzeń wymaga uwagi', other:'urządzenia wymaga uwagi'} : {one:'device needs attention', other:'devices need attention'})}
           </div>
-          <section class="battery-distribution" aria-label="${this._lang==='pl'?'Rozkład zmierzonych baterii':'Measured battery distribution'}"><h4>${this._lang==='pl'?'Rozkład zmierzonych baterii':'Measured battery distribution'}</h4><p>${this._lang==='pl'?'Tylko prawidłowe pomiary procentowe; brak pomiaru nie jest zerem.':'Valid percentage readings only; missing measurements are not zero.'}</p>${batteries.length ? `<div>${this._lang==='pl'?'Poniżej lub równo progowi':'At or below threshold'} ${_esc(dhPercent(this._hass, this._config.battery_warning, 1))}: ${batteries.filter(b=>b.level<=this._config.battery_warning).length}</div><div>${this._lang==='pl'?'Powyżej progu':'Above threshold'}: ${batteries.filter(b=>b.level>this._config.battery_warning).length}</div>` : `<p>${this._lang==='pl'?'Brak pomiarów.':'No measurements.'}</p>`}</section>
+          <section class="battery-distribution" aria-label="${this._lang==='pl'?'Rozkład zmierzonych baterii':'Measured battery distribution'}"><h4>${this._lang==='pl'?'Rozkład zmierzonych baterii':'Measured battery distribution'}</h4><p>${this._lang==='pl'?'Tylko prawidłowe pomiary procentowe; brak pomiaru nie jest zerem.':'Valid percentage readings only; missing measurements are not zero.'}</p>${batteries.length ? `<div>${this._lang==='pl'?'Poniżej lub równo progowi':'At or below threshold'} ${_esc(dhPercent(this._hass, this._lowBattery(), 1))}: ${batteries.filter(b=>b.level<=this._lowBattery()).length}</div><div>${this._lang==='pl'?'Powyżej progu':'Above threshold'}: ${batteries.filter(b=>b.level>this._lowBattery()).length}</div>` : `<p>${this._lang==='pl'?'Brak pomiarów.':'No measurements.'}</p>`}</section>
           <div class="battery-grid">
             ${paginatedBatteries
               .map(
@@ -5723,7 +5780,7 @@ class HADeviceHealth extends HTMLElement {
         html += `
           <div class="network-stat">
             <div class="network-stat-value">${protocolCounts[protocol]}</div>
-            <div class="network-stat-label">${_esc(protocolLabel(protocol))} ${this._t('networkDevices')}</div>
+            <div class="network-stat-label">${_esc(protocol === 'Other' ? this._t('networkOtherDevices') : this._t('networkDevices').replace('{protocol}', () => protocol))}</div>
           </div>
         `;
       });
@@ -5903,6 +5960,13 @@ class HADeviceHealth extends HTMLElement {
 .access-policy-rows { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr)); gap:12px; }
 .access-policy label { display:grid; gap:4px; } .access-policy button,.access-policy select,.access-policy textarea,.access-manage { min-height:44px; font:inherit; }
 .access-policy textarea { width:100%; box-sizing:border-box; }
+/* dh-access-users styles */
+.access-rule { display:grid; gap:4px; align-content:start; }
+.access-users { margin:0; padding:4px 8px; border:1px solid var(--divider-color,#ddd); border-radius:8px; }
+.access-users[hidden] { display:none; }
+.access-policy .access-users label { display:flex; align-items:center; gap:8px; min-height:44px; overflow-wrap:anywhere; }
+.access-users small { color:var(--secondary-text-color); }
+/* end dh-access-users styles */
 .device-history h3 { margin:0 0 8px; font-size:18px; }
 .device-history p,.history-snapshot-note { color:var(--secondary-text-color,#555); font-size:13px; line-height:1.55; overflow-wrap:anywhere; }
 .history-controls { display:flex; flex-wrap:wrap; align-items:end; gap:8px; margin:14px 0; }
@@ -6563,8 +6627,9 @@ ${_FAMILY_RECORD_CSS}
     footer.innerHTML=`<style>footer{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 16px}button,select{min-height:44px;font:inherit;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:8px} :focus-visible{outline:3px solid var(--primary-color);outline-offset:2px}</style><label><select data-device-dashboard-variant></select></label><button type="button" data-device-dashboard-add></button>`;
     const select=footer.querySelector('select');
     select.setAttribute('aria-label',this._lang==='pl'?'Wariant karty na dashboardzie':'Dashboard card variant');
-    const variantLabels=this._lang==='pl'?{tile:'Kafelek',compact:'Kompaktowa',full:'Pełna'}:{tile:'Tile',compact:'Compact',full:'Full'};
-    for (const variant of ['tile','compact','full']) { const option=document.createElement('option');option.value=variant;option.textContent=variantLabels[variant];select.append(option); }
+    // The same four sizes as the card editor (5.4.3).
+    const variantLabels=this._lang==='pl'?{button:'Przycisk',tile:'Kafelek',compact:'Kompaktowa',full:'Pełna'}:{button:'Button',tile:'Tile',compact:'Compact',full:'Full'};
+    for (const variant of LAYOUT.VARIANTS) { const option=document.createElement('option');option.value=variant;option.textContent=variantLabels[variant];select.append(option); }
     select.value=this._placementVariantV53||'compact';
     select.addEventListener('change',()=>{this._placementVariantV53=select.value;this._placementGuardV53?.observe();});
     const button=footer.querySelector('button');button.textContent=this._lang==='pl'?'Dodaj do mojego dashboardu':'Add to my dashboard';
@@ -6593,7 +6658,7 @@ ${_FAMILY_RECORD_CSS}
     return {
       type: "custom:ha-device-health",
       variant: "compact",
-      battery_warning: 30,
+      battery_warning: DH_NUMBER_DEFAULTS.battery_warning,
       battery_critical: 10,
       offline_alert_minutes: 60,
     };
@@ -6653,7 +6718,10 @@ ${_FAMILY_RECORD_CSS}
   }
 }
 
-LAYOUT.registerCardOnce(window, 'ha-device-health', HADeviceHealth, { type: 'ha-device-health', name: 'Device Health', description: 'Monitor device health, battery levels and connectivity', preview: false });
+// The card picker has no hass yet: Home Assistant's own language is on <html lang>.
+const DH_PICKER_PL = String(document.documentElement?.lang || navigator.language || '').toLowerCase().startsWith('pl');
+LAYOUT.registerCardOnce(window, 'ha-device-health', HADeviceHealth, { type: 'ha-device-health', name: 'Device Health',
+  description: DH_PICKER_PL ? 'Stan urządzeń, poziom baterii i łączność' : 'Monitor device health, battery levels and connectivity', preview: false });
 
 // Visual editor: Home Assistant's own form with the shared layout schema and
 // the Device Health thresholds. Saved YAML keeps only values that differ from
@@ -6736,9 +6804,9 @@ class HaDeviceHealthEditor extends HTMLElement {
       battery_warning: labels.editorBatteryWarning, battery_critical: labels.editorBatteryCritical,
       offline_alert_minutes: language === 'pl' ? 'Alert niedostępności po (min)' : 'Offline alert after (min)' };
     const helpers = language === 'pl'
-      ? { battery_warning: 'Karta liczy baterię jako niską na tym poziomie lub niżej. Encje integracji mają własny próg w opcjach integracji (domyślnie 20).',
+      ? { battery_warning: 'Tylko karta bez integracji: bateria jest niska na tym poziomie lub niżej (domyślnie 20). Z integracją Device Health karta używa progu z opcji integracji (Ustawienia → Urządzenia oraz usługi → Device Health → Konfiguruj), tak jak encje i powiadomienia.',
         tap_entity: 'Puste: encja problemu Device Health.', area_id: 'Puste: wszystkie obszary.' }
-      : { battery_warning: 'The card counts a battery as low at or below this level. The integration entities use their own threshold in the integration options (default 20).',
+      : { battery_warning: 'Card on its own only: a battery is low at or below this level (default 20). With the Device Health integration the card uses the threshold in the integration options (Settings → Devices & services → Device Health → Configure), like the entities and notifications.',
         tap_entity: 'Empty: the Device Health problem entity.', area_id: 'Empty: all areas.' };
     form.hass = this._hass;
     form.data = this._formData();

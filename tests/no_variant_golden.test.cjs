@@ -22,6 +22,9 @@ const RENAMED_LABELS = [
   ['>Grupuj</button>', '>Grupuj według obszaru</button>'],
   ['Podsumowanie Zdrowia Baterii: 2 urządzenie(ń) wymaga uwagi', 'Podsumowanie stanu baterii: 2 urządzenia wymagają uwagi'],
   ['Battery Health Summary: 2 device(s) need attention', 'Battery Health Summary: 2 devices need attention'],
+  // 5.4.3, Polish word order of the network totals.
+  ['>Inne Urządzenia<', '>Inne urządzenia<'],
+  ['>Zigbee Urządzenia<', '>Urządzenia Zigbee<'],
 ];
 // 5.4.1 audit, the tab bar is a tablist with one selected tab in the Tab order.
 // These attributes are checked, then removed from the current render.
@@ -45,9 +48,11 @@ const percentBack = html => html.replace(PL_PERCENT, (match, a, b, c) => c ? `${
 // and the settings section in the Alerts tab are checked, then removed.
 const NOTIFY_CSS = /\/\* dh-notify styles \*\/\n[\s\S]*?\/\* end dh-notify styles \*\/\n/;
 const NOTIFY_SECTION = /<section class="dh-notify">[\s\S]*?<\/section>/;
+// 5.4.3, selected users are chosen by name: the styles of that list are removed.
+const ACCESS_USERS_CSS = /\/\* dh-access-users styles \*\/\n[\s\S]*?\/\* end dh-access-users styles \*\/\n/;
 const notifyBack = (html, name) => {
   assert.equal((html.match(NOTIFY_CSS) || []).length, 1, `${name}: the notification styles`);
-  return html.replace(NOTIFY_CSS, '').replace(NOTIFY_SECTION, '');
+  return html.replace(NOTIFY_CSS, '').replace(NOTIFY_SECTION, '').replace(ACCESS_USERS_CSS, '');
 };
 
 // 5.4.3, a long battery name wraps to two lines and has its full name as a
@@ -92,6 +97,11 @@ const alertTimeBack = (html, name) => html.replace(NEW_ALERT_TIME, (match, open,
   return '<div>ALERT_TIME</div>';
 });
 const alertTimeOld = html => html.replace(OLD_ALERT_TIME, '<div>ALERT_TIME</div>');
+// 5.4.3, other times (Devices tab, Recorder history) use the same format: no
+// "GMT+1", only the time on the day of the stopped clock (2026-12-01).
+const OLD_TIME = /(\d{2})\/(\d{2})\/(\d{4}), (\d{2}:\d{2}:\d{2}) GMT\+1/g;
+const timeOld = html => html.replace(OLD_TIME, (match, month, day, year, clock) =>
+  `${month}/${day}/${year}` === '12/01/2026' ? clock : `${Number(month)}/${Number(day)}/${year}, ${clock}`);
 
 for (const file of SOURCES) {
   test(`${file}: cards without variant render as 5.4.0 apart from the named 5.4.1 changes (DOM, grid and card size)`, () => {
@@ -113,7 +123,8 @@ for (const file of SOURCES) {
       else assert.ok(!/&nbsp;%/.test(html), `${expected.name}: English percentages without a space`);
       html = percentBack(distBack(html));
       assert.ok(tabs >= 2, `${expected.name}: tabs carry role="tab"`);
-      let before = alertTimeOld(expected.html);
+      assert.doesNotMatch(html, /GMT[+-]\d/, `${expected.name}: no GMT offset`);
+      let before = timeOld(alertTimeOld(expected.html));
       for (const [old, renamed] of RENAMED_LABELS) before = before.split(old).join(renamed);
       assert.deepEqual(now[index].grid, expected.grid, expected.name);
       assert.equal(now[index].size, expected.size, expected.name);

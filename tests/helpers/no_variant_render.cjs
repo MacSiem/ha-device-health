@@ -90,7 +90,9 @@ function renderNoVariant(source) {
       Object.defineProperty(w.navigator, 'language', { value: 'en-US', configurable: true });
       w.eval(source);
       const card = w.document.createElement('ha-device-health');
-      card.setConfig({ type: 'custom:ha-device-health', ...config });
+      // 5.4.3 lowered the default low battery threshold to the integration's 20 %;
+      // the 5.4.0 default (30 %) is pinned so the render compares with 5.4.0.
+      card.setConfig({ type: 'custom:ha-device-health', battery_warning: 30, ...config });
       w.document.body.append(card);
       card._entityRegistry = new Map(ENTITIES.map(entry => [entry.entity_id, entry]));
       card._deviceRegistry = new Map(DEVICES.map(entry => [entry.id, entry]));

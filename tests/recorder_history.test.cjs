@@ -275,7 +275,7 @@ test('source dates include later valid Recorder states omitted from the event pr
 
 test('battery episodes use configured percent threshold, keep gaps unconfirmed and ignore voltage',()=>{
  const {dom,card,calls}=setup();try{
-  const raw={'sensor.qa_battery':[sample('80',1),sample('30',2),sample('20',3),sample('unavailable',4),sample('3',5,{device_class:'battery',unit_of_measurement:'V'}),sample('45',6),sample('0',7)]};
+  const raw={'sensor.qa_battery':[sample('80',1),sample('20',2),sample('15',3),sample('unavailable',4),sample('3',5,{device_class:'battery',unit_of_measurement:'V'}),sample('45',6),sample('0',7)]};
   const p=card._historyProject(raw,context);const episodes=p.episodes.filter(x=>x.kind==='battery_low');
   assert.equal(episodes.length,2);
   assert.equal(episodes[0].start,new Date(start+2000).toISOString());assert.equal(episodes[0].end,new Date(start+6000).toISOString());
@@ -327,7 +327,7 @@ test('profile formats repeated DST times and rerenders chart/data without histor
   hass.language='pl';hass.locale={language:'pl',time_zone:'local',time_format:'12',date_format:'language'};card.hass=hass;
   const p=card._historyProject({'sensor.qa_battery':[{s:'50',a:{device_class:'battery',unit_of_measurement:'%'},lu:a/1000},{s:'49',a:{device_class:'battery',unit_of_measurement:'%'},lu:b/1000}]},{start:a-1,end:b+1,entityIds:['sensor.qa_battery']});
   card._historyResult=p;card._historyState='loaded';card._render();
-  assert.match(card._historyDate(a),/01:30:00.*GMT-4/);assert.match(card._historyDate(b),/01:30:00.*GMT-5/);
+  assert.match(card._historyDate(a),/\b1:30:00\sAM GMT-4/);assert.match(card._historyDate(b),/\b1:30:00\sAM GMT-5/);
   card.shadowRoot.querySelector('[data-history-view="data"]').click();
   const data=card.shadowRoot.querySelector('.history-data').textContent;assert.match(data,/GMT-4/);assert.match(data,/GMT-5/);
   assert.ok(card.shadowRoot.innerHTML.includes('2026-11-01T05:30:00.000Z'));
@@ -341,7 +341,7 @@ test('profile date language and automation last trigger use the selected zone',(
  const {dom,card,hass}=setup({browserZone:'America/New_York'});try{
   const time='2026-11-01T05:30:00Z';hass.language='pl';hass.locale={language:'pl',time_zone:'local',time_format:'12',date_format:'system'};
   hass.states['automation.ha_device_health_battery_alert']={state:'on',attributes:{last_triggered:time}};card.hass=hass;
-  assert.match(card._getBackgroundAutomationStatus('automation.ha_device_health_battery_alert'),/01:30:00.*GMT-4/);
+  assert.match(card._getBackgroundAutomationStatus('automation.ha_device_health_battery_alert'),/\b1:30:00\sAM GMT-4/);
   const expected=new Intl.DateTimeFormat(Intl.DateTimeFormat().resolvedOptions().locale,{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(Date.parse(time));
   assert.equal(card._historyDate(Date.parse(time),true),expected);assert.equal(card._displayZone(),'America/New_York');
   hass.locale={...hass.locale,time_zone:'server',time_format:'24'};card.hass=hass;
@@ -354,7 +354,7 @@ test('device last change and battery date follow profile without changing instan
   const time='2026-11-01T05:30:00Z';hass.locale={language:'pl',time_zone:'local',time_format:'12',date_format:'language'};hass.language='pl';card.hass=hass;
   card._getDevices=()=>[{id:'qa-one',name:'Synthetic',type:'test',status:'online',lastSeen:time,uptime:'—'}];
   card._getBatteryDevices=()=>[{id:'sensor.qa_battery',name:'Battery QA',level:50,lastChanged:time}];
-  card._activeTab='devices';card._render();assert.match(card.shadowRoot.textContent,/01:30:00.*GMT-4/);
+  card._activeTab='devices';card._render();assert.match(card.shadowRoot.textContent,/\b1:30:00\sAM GMT-4/);
   card._activeTab='batteries';card._render();assert.ok(card.shadowRoot.querySelector('.battery-label').textContent.includes(card._historyDate(Date.parse(time),true)));
   hass.locale={...hass.locale,time_zone:'server',time_format:'24'};card.hass=hass;
   card._activeTab='devices';card._render();assert.match(card.shadowRoot.textContent,/06:30:00/);assert.equal(calls.length,0);

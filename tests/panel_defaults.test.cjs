@@ -10,7 +10,7 @@ function panel() {
  const card=dom.window.document.createElement('ha-device-health');
  card._hass={states:{
   'sensor.qa_low_battery':{entity_id:'sensor.qa_low_battery',state:'10',attributes:{device_class:'battery',unit_of_measurement:'%'}},
-  'sensor.qa_warn_battery':{entity_id:'sensor.qa_warn_battery',state:'25',attributes:{device_class:'battery',unit_of_measurement:'%'}}
+  'sensor.qa_warn_battery':{entity_id:'sensor.qa_warn_battery',state:'15',attributes:{device_class:'battery',unit_of_measurement:'%'}}
  }};
  return {dom,card};
 }

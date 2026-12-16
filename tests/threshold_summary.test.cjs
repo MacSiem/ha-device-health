@@ -24,7 +24,7 @@ test('battery summary counts physical devices while retaining individual reading
 test('battery warning boundary is counted consistently in the summary and alerts',()=>{
  const {dom,card}=setup();
  try{
-  card._activeTab='batteries';card.hass={language:'en',user:{id:'qa',is_admin:true},states:{'sensor.qa_battery':battery('30')}};
+  card._activeTab='batteries';card.hass={language:'en',user:{id:'qa',is_admin:true},states:{'sensor.qa_battery':battery('20')}};
   assert.equal(card._alerts[0].type,'battery_warning');
   assert.match(card.shadowRoot.querySelector('.stats').textContent,/1 device needs attention/);
  }finally{dom.window.close();}

@@ -4,7 +4,7 @@ const {readFileSync}=require('node:fs');
 const {JSDOM}=require('jsdom');
 const tick=()=>new Promise(r=>setImmediate(r));
 const flush=async()=>{for(let i=0;i<12;i++)await tick();};
-for (const [language,expected] of [['pl',['Kafelek','Kompaktowa','Pełna']],['en',['Tile','Compact','Full']]]) {
+for (const [language,expected] of [['pl',['Przycisk','Kafelek','Kompaktowa','Pełna']],['en',['Button','Tile','Compact','Full']]]) {
   test(`dashboard variant choices are named in the user's language (${language})`,async()=>{
     const dom=new JSDOM('',{runScripts:'dangerously',pretendToBeVisual:true,url:'http://localhost/'}),w=dom.window;
     w.eval(readFileSync('ha-device-health.js','utf8'));
@@ -16,7 +16,7 @@ for (const [language,expected] of [['pl',['Kafelek','Kompaktowa','Pełna']],['en
       const select=card.shadowRoot.querySelector('[data-device-dashboard-footer] select');
       assert.ok(select,'footer select rendered');
       assert.deepEqual([...select.options].map(o=>o.textContent),expected);
-      assert.deepEqual([...select.options].map(o=>o.value),['tile','compact','full']);
+      assert.deepEqual([...select.options].map(o=>o.value),['button','tile','compact','full'], '5.4.3: the same four sizes as the card editor');
     }finally{card.remove();w.close();}
   });
 }

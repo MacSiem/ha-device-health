@@ -59,3 +59,16 @@ def test_devices_with_problems_count_each_device_once_and_follow_the_threshold()
     # Unknown connectivity with a low battery: at least one device has a problem.
     assert model.evaluate({}, {}, {'sensor.x_battery': states['sensor.a_battery']}) == (None, 1, 1, True)
     assert model.evaluate({}, {}, {'sensor.x_battery': states['sensor.b_battery']}) == (None, 0, None, None)
+
+
+def test_shared_problem_counts_fixture_matches_the_card():
+    """5.4.3: the card test (problem_counts.test.cjs) asserts the same totals."""
+    import json
+    fixture = json.loads((Path(__file__).parent / 'fixtures/problem_counts.json').read_text())
+    devices = {device['id']: Obj(**device) for device in fixture['devices']}
+    entries = {item['entity_id']: Obj(device_id=item['device_id']) for item in fixture['entities']}
+    states = {key: Obj(state=value['state'], attributes=value['attributes']) for key, value in fixture['states'].items()}
+    for threshold, expected in fixture['expected'].items():
+        offline, low, problem_devices, problem = model.evaluate(devices, entries, states, int(threshold))
+        assert {'offline': offline, 'low_battery': low, 'problem_devices': problem_devices} == expected, threshold
+        assert problem is True

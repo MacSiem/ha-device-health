@@ -57,7 +57,8 @@ test('network group headings and Other summary translate without reclassifying c
     card._activeTab = 'network'; card._render();
     card.hass = { ...hass, language: 'pl' };
     assert.deepEqual(Array.from(card.shadowRoot.querySelectorAll('.section-title'), row => row.textContent), ['Sieć: Inne', 'Sieć: Zigbee']);
-    assert.match(card.shadowRoot.querySelector('.network-stats').textContent, /Inne Urządzenia/);
+    assert.match(card.shadowRoot.querySelector('.network-stats').textContent, /Inne urządzenia/);
+    assert.match(card.shadowRoot.querySelector('.network-stats').textContent, /Urządzenia Zigbee/, '5.4.3: Polish word order');
     assert.equal(JSON.stringify(card._getNetworkDevices()), original);
     card.hass = hass;
     assert.deepEqual(Array.from(card.shadowRoot.querySelectorAll('.section-title'), row => row.textContent), ['Other Network', 'Zigbee Network']);

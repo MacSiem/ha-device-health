@@ -146,7 +146,7 @@ test('an older alert shows date and time in the HA language without GMT, in Poli
   for (const [language, locale, date, clock] of [
     ['pl', {}, /^3\.10\.2026, 02:00:00$/, null],
     ['en', { time_format: '24' }, /^10\/3\/2026, 02:00:00$/, null],
-    ['en', { time_format: '12' }, /^10\/3\/2026, 02:00:00\sAM$/, null],
+    ['en', { time_format: '12' }, /^10\/3\/2026, 2:00:00\sAM$/, null],
   ]) {
     const x = setup({ source: SOURCES[0], language, locale });
     try {
@@ -183,6 +183,23 @@ for (const source of SOURCES) {
       assert.match(rule, /-webkit-line-clamp:\s*2/);
       assert.match(rule, /overflow-wrap:\s*anywhere/);
       assert.doesNotMatch(rule, /nowrap/);
+    } finally { x.dom.window.close(); }
+  });
+}
+
+// Like Home Assistant: no leading zero on a 12-hour clock, two digits on 24 hours.
+for (const [language, locale, expected] of [['en', { time_format: '12' }, /^5:22:30\sPM$/], ['en', { time_format: 'language' }, /^5:22:30\sPM$/], ['pl', { time_format: '24' }, /^17:01:05$/], ['pl', { time_format: 'language' }, /^09:05:00$/]]) {
+  test(`the hour is shown like Home Assistant (${language} ${locale.time_format})`, async () => {
+    const x = setup({ source: SOURCES[0], language, locale, skew: 0 });
+    try {
+      await flush();
+      const at = language === 'pl' && locale.time_format === 'language' ? '2026-12-16T08:05:00.000Z' : language === 'pl' ? '2026-12-16T16:01:05.000Z' : '2026-12-16T16:22:30.000Z';
+      assert.match(x.card._alertTime(at), expected);
+      // Devices tab and Recorder history use the same function.
+      assert.equal(x.card._historyDate(Date.parse(at)), x.card._alertTime(at));
+      x.card._getDevices = () => [{ id: 'd', name: 'D', type: 'm', status: 'online', lastSeen: at, uptime: '—' }];
+      x.card._activeTab = 'devices'; x.card._render();
+      assert.ok(x.q('.device-table tbody').textContent.includes(x.card._alertTime(at)));
     } finally { x.dom.window.close(); }
   });
 }

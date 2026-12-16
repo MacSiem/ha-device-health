@@ -35,7 +35,7 @@ function cardWith(source, config, { language = 'en', admin = true, devices = [],
   return { dom, card, root: card.shadowRoot };
 }
 
-// Two devices: one offline with a 5 % battery, one online with a 25 % battery.
+// Two devices: one offline with a 5 % battery, one online with a 15 % battery (low at the default 20 %).
 const FLEET = {
   devices: [{ id: 'd1', name: 'Garage <b>sensor</b>' }, { id: 'd2', name: 'Hall' }, { id: 'd3', name: 'Desk' }],
   entities: [
@@ -47,7 +47,7 @@ const FLEET = {
     'binary_sensor.d1_link': { entity_id: 'binary_sensor.d1_link', state: 'off', attributes: { device_class: 'connectivity' } },
     'sensor.d1_battery': { entity_id: 'sensor.d1_battery', state: '5', attributes: { device_class: 'battery', unit_of_measurement: '%' } },
     'binary_sensor.d2_link': { entity_id: 'binary_sensor.d2_link', state: 'on', attributes: { device_class: 'connectivity' } },
-    'sensor.d2_battery': { entity_id: 'sensor.d2_battery', state: '25', attributes: { device_class: 'battery', unit_of_measurement: '%' } },
+    'sensor.d2_battery': { entity_id: 'sensor.d2_battery', state: '15', attributes: { device_class: 'battery', unit_of_measurement: '%' } },
     'binary_sensor.d3_link': { entity_id: 'binary_sensor.d3_link', state: 'on', attributes: { device_class: 'connectivity' } },
   },
 };
@@ -264,11 +264,11 @@ for (const source of SOURCES) {
       };
       editor.setConfig({ type: 'custom:ha-device-health' });
       const form = editor.shadowRoot.querySelector('ha-form');
-      assert.equal(form.data.battery_warning, 30);
+      assert.equal(form.data.battery_warning, 20, 'the integration default');
       assert.equal(form.data.tap_target, 'full');
       assert.deepEqual(change({}), { type: 'custom:ha-device-health' }, 'untouched defaults are not written');
       assert.deepEqual(change({ variant: 'button', appearance: 'pill', battery_warning: 25 }), { type: 'custom:ha-device-health', variant: 'button', appearance: 'pill', battery_warning: 25 });
-      assert.deepEqual(change({ battery_warning: 30, appearance: 'card' }), { type: 'custom:ha-device-health', variant: 'button' });
+      assert.deepEqual(change({ battery_warning: 20, appearance: 'card' }), { type: 'custom:ha-device-health', variant: 'button' });
       assert.deepEqual(change({ battery_warning: undefined }), { type: 'custom:ha-device-health', variant: 'button' });
       // Legacy compact: choosing a size keeps compact: true, clearing it brings compact back.
       editor.setConfig({ type: 'custom:ha-device-health', compact: true, title: 'Mine' });

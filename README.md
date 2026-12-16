@@ -201,10 +201,13 @@ Their entity IDs are the same in every language: `sensor.device_health_offline`,
 `sensor.device_health_last_refresh`, `binary_sensor.device_health_problem` and
 `button.device_health_refresh`.
 
-**Low battery threshold** (default 20 %) sets when a battery counts as low for
-these entities. The card keeps its own warning and critical thresholds: a tile
-bound to a Device Health entity uses the integration threshold, while the
-card's own count uses `battery_warning`.
+**Low battery threshold** (default 20 %) sets when a battery counts as low. It
+is the one threshold for the entities, the notifications and the card: with
+the integration installed, the card, its small sizes and the editor preview
+count with it. Change it in **Settings → Devices & services → Device Health →
+Configure**. The card's own `battery_warning` (same default, 20 %) applies only
+to the card without the integration; `battery_critical` only colours the
+lowest batteries and never exceeds the low battery threshold.
 
 Administrators and automations can call `ha_device_health.refresh` to
 recalculate the totals. With *Return response* it answers with counts only:

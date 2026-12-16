@@ -99,6 +99,19 @@ async def test_battery_threshold_option_defaults_to_20_and_changes_the_count(has
             flow["flow_id"], {CONF_GLOBAL_AGGREGATES: True, CONF_BATTERY_THRESHOLD: 101})
 
 
+async def test_the_card_reads_the_battery_threshold_of_the_integration(hass, hass_ws_client, hass_read_only_access_token):
+    """5.4.3: one threshold. Every user's card counts with the integration option."""
+    entry = await _setup(hass, {CONF_GLOBAL_AGGREGATES: True})
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    await client.send_json_auto_id({"type": f"{DOMAIN}/access"})
+    assert (await client.receive_json())["result"]["battery_threshold"] == 20
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(flow["flow_id"], {CONF_GLOBAL_AGGREGATES: True, CONF_BATTERY_THRESHOLD: 35})
+    await hass.async_block_till_done()
+    await client.send_json_auto_id({"type": f"{DOMAIN}/access"})
+    assert (await client.receive_json())["result"]["battery_threshold"] == 35
+
+
 async def test_refresh_service_returns_counts_and_updates_published_entities(hass, hass_admin_user, hass_read_only_user):
     _device(hass, link="off", battery=12)
     await _setup(hass, {CONF_GLOBAL_AGGREGATES: True})

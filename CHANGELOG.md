@@ -18,7 +18,13 @@
 
 **Fixed**
 
-- The card variant list next to *Add to my dashboard* is now in your language (Kafelek, Kompaktowa, Pełna in Polish) instead of always English.
+- The card variant list next to *Add to my dashboard* is now in your language (Kafelek, Kompaktowa, Pełna in Polish) instead of always English, and offers the same four sizes as the card editor (Button was missing).
+- One low battery threshold. With the integration installed, the card, its small sizes and the editor preview count low batteries with the threshold from the integration options (Settings → Devices & services → Device Health → Configure), so "devices need attention", the problem count, the entities and the notifications agree. Before, the card used 30 % and the integration 20 %. The card on its own now also defaults to 20 % (`battery_warning` still changes it there). The notification still reports an offline device only after 60 minutes.
+- Times in **Devices** and in the Recorder history use the same short format as the alerts, without "GMT+1". A time that occurs twice when the clocks go back still shows its offset.
+- On a 12-hour clock times show the hour like Home Assistant ("5:22:30 PM", not "05:22:30 PM"); 24-hour times stay "17:01:05".
+- **Selected users** in Feature access are chosen by name from the Home Assistant users instead of typing user IDs. If the list cannot be read, the card says where Home Assistant shows the IDs.
+- The notification test button is now **Save and send a test**: it saves the settings shown first, because the test goes to the saved settings.
+- Polish: "nieznany" and "niedostępne" instead of the raw "unknown/unavailable", "Urządzenia Bluetooth" instead of "Bluetooth Urządzenia", and the card picker describes the card in Polish.
 - Alert times in **Alerts** and the alert history come from Home Assistant (when the entity last changed), not from the clock of the phone or browser, so a phone with a wrong clock no longer shows a wrong time.
 - Offline detection, "for X min" and the history period are counted in Home Assistant time as well: a phone clock set hours ahead no longer reports a device offline too early, one set behind no longer reports it too late, and a quiet system with no updates keeps counting.
 - Alert times are shorter: in your Home Assistant language and time zone setting, without "GMT+1", and only the time for an alert from today.
