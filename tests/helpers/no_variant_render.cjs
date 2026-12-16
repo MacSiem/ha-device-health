@@ -45,7 +45,9 @@ const STATES = {
   'device_tracker.phone': state('device_tracker.phone', 'home', { source_type: 'router', ip: '192.168.1.20', friendly_name: 'Phone' }, 5),
   'switch.desk_plug': state('switch.desk_plug', 'on', { friendly_name: 'Desk plug' }, 3),
   'sensor.desk_plug_linkquality': state('sensor.desk_plug_linkquality', '120', { unit_of_measurement: 'lqi', friendly_name: 'Desk plug linkquality' }, 3),
-  'light.unrelated': state('light.unrelated', 'on', { friendly_name: 'Unrelated light' }, 1),
+  // 5.4.3 counts elapsed time in Home Assistant time (its latest update): the
+  // unrelated light was updated at NOW, as 5.4.0's stopped browser clock.
+  'light.unrelated': state('light.unrelated', 'on', { friendly_name: 'Unrelated light' }, 0),
 };
 const AREAS = { garage: { area_id: 'garage', name: 'Garage' }, hall: { area_id: 'hall', name: 'Hall' } };
 

@@ -6,8 +6,9 @@ const { JSDOM } = require('jsdom');
 
 const before = '2026-09-27T00:00:00Z';
 const later = '2026-09-27T00:01:00Z';
+// Home Assistant's latest update (a refresh a minute later) is its current time.
 const state = (entity_id, value, attributes = {}, last_changed = before) =>
-  ({ entity_id, state: value, attributes, last_changed, last_updated: last_changed });
+  ({ entity_id, state: value, attributes, last_changed, last_updated: last_changed === before ? later : last_changed });
 function setup(states) {
   const dom = new JSDOM('', { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/' });
   dom.window.eval(readFileSync(join(__dirname, '..', 'ha-device-health.js'), 'utf8'));

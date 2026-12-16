@@ -17,8 +17,10 @@ function setup() {
     ['sensor.qa_second_battery', { device_id: 'qa-plug' }]
   ]);
   card._deviceRegistry = new Map([['qa-plug', { id: 'qa-plug', name: 'QA plug' }]]);
+  // Offline time is counted in Home Assistant time (its latest update), so
+  // these states were refreshed now while they last changed long ago.
   const state = (id, value, attributes) => ({ entity_id: id, state: value, attributes,
-    last_changed: '2026-09-27T00:00:00Z', last_updated: '2026-09-27T00:00:00Z' });
+    last_changed: '2026-09-27T00:00:00Z', last_updated: new Date().toISOString() });
   const connection = state('binary_sensor.qa_connection', 'on', { device_class: 'connectivity', ssid: 'QA WiFi', rssi: -60 });
   const hass = { language: 'en', user: { id: 'qa-admin', is_admin: true }, states: { [connection.entity_id]: connection } };
   card.hass = hass;

@@ -2778,6 +2778,7 @@ class HADeviceHealth extends HTMLElement {
     }
     this._registrySession = registrySession;
     this._hass = hass;
+    this._haNow(); // note when this device received the latest HA update
     this._syncPanelToolbarV541();
     if (this._fullDialog?.isConnected) this._fullDialog.hass = hass; else this._fullDialog = null;
     this._placementGuardV53?.observe(hass);
@@ -3399,7 +3400,7 @@ class HADeviceHealth extends HTMLElement {
     const hass = this._hass, connection = hass.connection, key = this._historyContextKey();
     const epoch = ++this._historyEpoch;
     const days = this._historyDays === 30 ? 30 : 7;
-    const end = Date.now(), start = end - days * 86400000;
+    const end = this._haClock(), start = end - days * 86400000;
     const scope = {start,end,entityIds:members.ids};
     this._historyAttempt = {...scope,visible:members.visible,all:members.all};
     this._historyState = 'loading'; this._historyStale = Boolean(this._historyResult); this._historyProgress = null;
@@ -3506,7 +3507,7 @@ class HADeviceHealth extends HTMLElement {
     const hourCycle = locale.time_format === '12' ? 'h12' : locale.time_format === '24' ? 'h23' : undefined;
     const clock = new Intl.DateTimeFormat(locale.time_format === 'system' ? system.locale : language, {timeZone:zone, hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle}).format(time);
     // Only the time when HA's latest update and this device agree it is today.
-    if (day(time) === day(this._haNow() || Date.now()) && day(time) === day(Date.now())) return clock;
+    if (day(time) === day(this._haClock()) && day(time) === day(Date.now())) return clock;
     return `${new Intl.DateTimeFormat(locale.date_format === 'system' ? system.locale : language, {timeZone:zone, year:'numeric', month:'numeric', day:'numeric'}).format(time)}, ${clock}`;
   }
 
@@ -3843,7 +3844,7 @@ class HADeviceHealth extends HTMLElement {
     this._alerts = [];
     this._previousAlertEpisodes = this._alertEpisodes;
     this._alertEpisodes = new Map();
-    const now = Date.now();
+    const now = this._haClock();
     const offlineThreshold = this._config.offline_alert_minutes * 60 * 1000;
     const batteryWarning = this._config.battery_warning;
     const batteryCritical = this._config.battery_critical;
@@ -3909,15 +3910,25 @@ class HADeviceHealth extends HTMLElement {
     const states = this._hass?.states;
     if (this._haNowFor !== states) {
       this._haNowFor = states;
-      this._haNowValue = Object.values(states || {}).reduce((latest, state) => Math.max(latest, Date.parse(state?.last_updated || state?.last_changed) || 0), 0) || null;
+      const latest = Object.values(states || {}).reduce((max, state) => Math.max(max, Date.parse(state?.last_updated || state?.last_changed) || 0), 0) || null;
+      if (latest !== this._haNowValue) { this._haNowValue = latest; this._haSeenAt = Date.now(); }
     }
     return this._haNowValue;
+  }
+
+  // Current Home Assistant time: its latest update plus the time elapsed since
+  // this device received it. Only a difference of this device's clock is used,
+  // so a clock set hours ahead or behind cancels out, and a quiet system keeps
+  // counting from its last update.
+  _haClock() {
+    const latest = this._haNow();
+    return latest ? latest + Math.max(0, Date.now() - this._haSeenAt) : Date.now();
   }
 
   _addAlert(type, name, id, severity, since) {
     const alertId = `${type}_${id}`;
     const previous = this._previousAlertEpisodes?.get(alertId);
-    const at = Date.parse(since) || this._haNow() || Date.now();
+    const at = Date.parse(since) || this._haClock();
     const alert = { type, name, id, severity, timestamp: previous?.timestamp || new Date(at).toISOString() };
     this._alertEpisodes.set(alertId, alert);
     if (!this._acknowledgedAlerts.has(alertId)) {
@@ -3932,7 +3943,7 @@ class HADeviceHealth extends HTMLElement {
   _calculateUptime(lastChanged) {
     const changedAt = Date.parse(lastChanged);
     if (!Number.isFinite(changedAt)) return '—';
-    const diff = Math.max(0, Date.now() - changedAt);
+    const diff = Math.max(0, this._haClock() - changedAt);
     const days = Math.floor(diff / (1000 * 60 * 60 * 24));
     const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
     if (days > 0) return `${days} ${this._t('elapsedDays')}`;
