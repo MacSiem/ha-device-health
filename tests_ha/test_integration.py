@@ -19,7 +19,7 @@ from custom_components.ha_device_health.const import CONF_GLOBAL_AGGREGATES, DOM
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "custom_components" / DOMAIN
-CARD_URL = "/ha_device_health/ha-device-health.js?v=5.4.2"
+CARD_URL = "/ha_device_health/ha-device-health.js?v=5.4.3"
 LEGACY_HACS_URL = "/hacsfiles/ha-device-health/ha-device-health.js?hacstag=123456789432"
 UNRELATED_URL = "/hacsfiles/other-card/other-card.js?hacstag=1"
 
@@ -76,7 +76,7 @@ async def test_opted_in_aggregates_have_translations_and_a_service_device(hass):
     device = dr.async_get(hass).async_get(device_ids.pop())
     assert device.name == "Device Health"
     assert device.entry_type is dr.DeviceEntryType.SERVICE
-    assert device.sw_version == "5.4.2"
+    assert device.sw_version == "5.4.3"
     for language in ("en", "pl"):
         strings = json.loads((COMPONENT / "translations" / f"{language}.json").read_text(encoding="utf-8"))
         for item in entities:
@@ -308,7 +308,9 @@ async def test_unload_and_remove_delete_only_own_resource_and_data(hass, hass_st
     assert await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
     assert await _urls(hass) == [UNRELATED_URL]
-    assert not [key for key in hass_storage if key.startswith(DOMAIN)]
+    # 5.4.3: only the administrator's settings are kept, as a recovery source.
+    assert not [key for key in hass_storage if key.startswith(DOMAIN)
+                and key not in (f"{DOMAIN}.recovery", f"{DOMAIN}.notifications")]
 
 
 async def test_unrelated_state_changes_do_not_recompute_aggregates(hass):

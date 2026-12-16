@@ -1,5 +1,21 @@
 # Changelog — Device Health
 
+## 5.4.3 (Unreleased)
+
+**Added**
+
+- Notifications out of the box. When a device is offline for more than 60 minutes or has a low battery, Device Health shows one Home Assistant notification that lists the devices. It is replaced when the list changes, never duplicated, and removed when every device is fine again. Many problems at once (for example on the first install) are still one notification.
+- A problem is reported once: a device that keeps dropping out, or a battery around the threshold, is not reported again until it has been fine for an hour, and a restart does not report the same problems again.
+- **Alerts → Notification settings** (administrators): turn offline or low battery notifications on or off, turn the Home Assistant notification on or off, choose phones or other `notify` services and send a test notification. A missing service is skipped with a warning; one failing phone does not stop the others.
+- Unknown totals say why: the entities have the attribute *Why the value is unknown* (no connection sensors, no battery sensors in %) with what to do, and the small card sizes show the reason under the value.
+
+**Changed**
+
+- Household members see the automation generator and **Notification settings** greyed, with "Only an administrator can …" next to them, instead of not seeing them at all.
+- Removing the integration keeps its settings. Adding Device Health again brings back feature access and the notification settings (before, feature access went back to the defaults).
+- Tapping **Save** in Feature access or the notification settings twice sends one request.
+- The availability in the device summary shows "— (no device reports its connection yet)" instead of "N/A".
+
 ## 5.4.2 (2026-12-07)
 
 **Changed**

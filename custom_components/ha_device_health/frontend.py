@@ -34,7 +34,7 @@ from homeassistant.helpers.storage import Store
 CARD_FILENAME = "ha-device-health.js"
 CARD_URL = "/ha_device_health/ha-device-health.js"
 STATIC_URL_BASE = "/ha_device_health"
-VERSION = "5.4.2"
+VERSION = "5.4.3"
 
 _LOGGER = logging.getLogger(__name__)
 

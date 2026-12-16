@@ -96,7 +96,7 @@ remain unknown and do not become a zero signal value.
 
 ## Installation
 
-Current version: **5.4.2**.
+Current version: **5.4.3**.
 
 Device Health 5.3 and later require Home Assistant 2025.2 or later. Version
 4.3.2 remains the release for Home Assistant 2024.1–2025.1.
@@ -130,7 +130,7 @@ copy the folder `custom_components/ha_device_health` to
 - **YAML-managed resources** are never edited. The integration adds the card as
   a frontend module only when your resources do not list a copy that can load.
   To list the integration's copy yourself, use
-  `/ha_device_health/ha-device-health.js?v=5.4.2` with `type: module`.
+  `/ha_device_health/ha-device-health.js?v=5.4.3` with `type: module`.
 - Removing or disabling the integration hands the card back to the Dashboard
   entry, if it is still installed.
 
@@ -172,7 +172,7 @@ skopiuj folder `custom_components/ha_device_health` do
 - **Zasoby zarządzane w YAML** nie są edytowane. Integracja dodaje kartę jako
   moduł frontendu tylko wtedy, gdy zasoby nie wskazują działającej kopii.
   Kopię integracji możesz wpisać sam:
-  `/ha_device_health/ha-device-health.js?v=5.4.2` z `type: module`.
+  `/ha_device_health/ha-device-health.js?v=5.4.3` z `type: module`.
 - Usunięcie albo wyłączenie integracji oddaje kartę wpisowi Dashboard, jeśli
   jest zainstalowany.
 
@@ -228,9 +228,61 @@ and enforced by the integration on the Home Assistant server, not in the browser
 the card on its own (Dashboard install) has no access settings.
 
 Household members (non-admin users) get the card through the integration without
-any administrator request. Administrator actions — **Feature access**, the
-automation generator and "Add to my dashboard" — are hidden for them instead of
-shown disabled.
+any administrator request. **Feature access** and "Add to my dashboard" are hidden
+for them. Since 5.4.3 the automation generator and **Notification settings** are
+shown greyed, with the reason ("Only an administrator can …") next to them.
+
+If you remove the integration, its settings are kept: adding Device Health again
+brings back the feature access and notification settings.
+
+## Notifications
+
+With the integration, Device Health tells you about device problems out of the
+box. Nothing to set up: no blueprint and no YAML.
+
+- **One notification for all devices.** When a device needs attention, one Home
+  Assistant notification lists them ("Device Health: devices need attention (3)").
+  It is replaced when the list changes, never duplicated, and removed when every
+  device is fine again. With many problems at once (for example on the first
+  install) it is still one notification, listing the first 10 and "…and N more".
+- **What counts as a problem.** The same as the totals: a device that is offline
+  (all of its connection sensors say disconnected) for more than 60 minutes, the
+  card's default offline alert time, so short drops are not reported; and a
+  battery at or below the **Low battery threshold** from the integration options
+  (default 20 %). Both are on by default.
+- **No repeats.** A problem is reported once. A device that keeps going offline
+  and back, or a battery around the threshold, is not reported again until it has
+  been fine for an hour. What was already reported is kept, so restarting Home
+  Assistant does not report the same problems again.
+- **Phones.** An administrator opens the **Alerts** tab, **Notification settings**,
+  and chooses phones or other `notify` services (for example
+  `notify.mobile_app_pixel`). The same summary goes to them. A service that no
+  longer exists is skipped with a warning in the log; one failing phone does not
+  stop the others.
+- **Test.** **Send test notification** sends a test through the saved channels and
+  shows what was sent, skipped or failed.
+- **Turn off.** Each problem type (offline, low battery) and the Home Assistant
+  notification itself can be turned off in the same place.
+
+### Powiadomienia
+
+Z integracją Device Health od razu powiadamia o problemach z urządzeniami, bez
+blueprintów i YAML. Jedno powiadomienie w Home Assistant wymienia wszystkie
+urządzenia wymagające uwagi: urządzenia offline dłużej niż 60 minut i z niską
+baterią (próg z opcji integracji, domyślnie 20 %). Powiadomienie jest zastępowane,
+a nie dublowane, i znika, gdy wszystko jest w porządku. Ten sam problem nie jest
+zgłaszany ponownie, także po restarcie. Administrator w zakładce **Alerty →
+Ustawienia powiadomień** może wybrać telefony (usługi `notify`), wyłączyć
+poszczególne rodzaje powiadomień i wysłać powiadomienie testowe.
+
+### Unknown totals
+
+A total is *unknown* when nothing can be measured: no device reports its
+connection (a connectivity sensor or a router-tracked device tracker) or no
+battery sensor in % exists. The entity then has the attribute **Why the value is
+unknown** with the reason and what to do. If Device Health is not loaded, the
+entities are unavailable and the card says "Device Health is not running: check
+Devices & services".
 
 ## Quick start
 
@@ -297,6 +349,10 @@ follows HA permissions. Changing device, account, instance or connection clears
 incompatible results. A failed read does not retry automatically.
 
 ## Background notifications
+
+Since 5.4.3 the integration sends device problem notifications on its own (see
+[Notifications](#notifications)). The automations below are an optional,
+per-entity alternative, for example for the card without the integration.
 
 The Alerts tab works while the card is open. An administrator can choose
 **Generate automations…**, review the YAML and choose **Create** to keep native
