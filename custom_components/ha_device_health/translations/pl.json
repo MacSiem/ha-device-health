@@ -13,13 +13,43 @@
   "entity": {
     "sensor": {
       "offline": {
-        "name": "Urządzenia offline"
+        "name": "Urządzenia offline",
+        "state_attributes": {
+          "unknown_reason": {
+            "name": "Dlaczego wartość jest nieznana",
+            "state": {
+              "no_connection_sensors": "Żadne urządzenie nie zgłasza jeszcze połączenia. Device Health liczy urządzenia z czujnikiem łączności lub trackerem routera. Dodaj taki czujnik albo poczekaj, aż zgłosi stan.",
+              "no_battery_sensors": "Nie znaleziono poziomu baterii w procentach. Device Health liczy czujniki baterii z jednostką %. Urządzenia bez takiego czujnika nie są liczone.",
+              "no_connection_or_battery_sensors": "Żadne urządzenie nie zgłasza jeszcze połączenia ani poziomu baterii. Dodaj czujnik łączności, tracker routera albo czujnik baterii w %, albo poczekaj, aż zgłoszą stan."
+            }
+          }
+        }
       },
       "low_battery": {
-        "name": "Urządzenia z niską baterią"
+        "name": "Urządzenia z niską baterią",
+        "state_attributes": {
+          "unknown_reason": {
+            "name": "Dlaczego wartość jest nieznana",
+            "state": {
+              "no_connection_sensors": "Żadne urządzenie nie zgłasza jeszcze połączenia. Device Health liczy urządzenia z czujnikiem łączności lub trackerem routera. Dodaj taki czujnik albo poczekaj, aż zgłosi stan.",
+              "no_battery_sensors": "Nie znaleziono poziomu baterii w procentach. Device Health liczy czujniki baterii z jednostką %. Urządzenia bez takiego czujnika nie są liczone.",
+              "no_connection_or_battery_sensors": "Żadne urządzenie nie zgłasza jeszcze połączenia ani poziomu baterii. Dodaj czujnik łączności, tracker routera albo czujnik baterii w %, albo poczekaj, aż zgłoszą stan."
+            }
+          }
+        }
       },
       "problem_devices": {
-        "name": "Urządzenia z problemami"
+        "name": "Urządzenia z problemami",
+        "state_attributes": {
+          "unknown_reason": {
+            "name": "Dlaczego wartość jest nieznana",
+            "state": {
+              "no_connection_sensors": "Żadne urządzenie nie zgłasza jeszcze połączenia. Device Health liczy urządzenia z czujnikiem łączności lub trackerem routera. Dodaj taki czujnik albo poczekaj, aż zgłosi stan.",
+              "no_battery_sensors": "Nie znaleziono poziomu baterii w procentach. Device Health liczy czujniki baterii z jednostką %. Urządzenia bez takiego czujnika nie są liczone.",
+              "no_connection_or_battery_sensors": "Żadne urządzenie nie zgłasza jeszcze połączenia ani poziomu baterii. Dodaj czujnik łączności, tracker routera albo czujnik baterii w %, albo poczekaj, aż zgłoszą stan."
+            }
+          }
+        }
       },
       "last_refresh": {
         "name": "Ostatnie odświeżenie"
@@ -27,7 +57,17 @@
     },
     "binary_sensor": {
       "problem": {
-        "name": "Problem"
+        "name": "Problem",
+        "state_attributes": {
+          "unknown_reason": {
+            "name": "Dlaczego wartość jest nieznana",
+            "state": {
+              "no_connection_sensors": "Żadne urządzenie nie zgłasza jeszcze połączenia. Device Health liczy urządzenia z czujnikiem łączności lub trackerem routera. Dodaj taki czujnik albo poczekaj, aż zgłosi stan.",
+              "no_battery_sensors": "Nie znaleziono poziomu baterii w procentach. Device Health liczy czujniki baterii z jednostką %. Urządzenia bez takiego czujnika nie są liczone.",
+              "no_connection_or_battery_sensors": "Żadne urządzenie nie zgłasza jeszcze połączenia ani poziomu baterii. Dodaj czujnik łączności, tracker routera albo czujnik baterii w %, albo poczekaj, aż zgłoszą stan."
+            }
+          }
+        }
       }
     },
     "button": {

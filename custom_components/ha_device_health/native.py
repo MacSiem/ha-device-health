@@ -6,7 +6,7 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.util import dt as dt_util
 from .const import DOMAIN, SIGNAL, SIGNAL_VALUES, battery_threshold
 from .frontend import VERSION
-from .model import evaluate
+from .model import evaluate, unknown_reason
 
 
 @callback
@@ -79,3 +79,13 @@ class Aggregate:
 
     def values(self):
         return self.runtime.values
+
+
+class Explained(Aggregate):
+    """A total that says why it is unknown (5.4.3), as a translated attribute."""
+    _unrecorded_attributes = frozenset({"unknown_reason"})
+
+    @property
+    def extra_state_attributes(self):
+        reason = unknown_reason(self.values(), self._attr_translation_key)
+        return {"unknown_reason": reason} if reason else None

@@ -15,7 +15,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 from .const import AGGREGATE_KEYS, DOMAIN, SERVICE_REFRESH, SIGNAL, battery_threshold, global_aggregates
 from .model import may_affect
-from . import frontend, native, websocket_api
+from . import frontend, native, notifications, recovery, websocket_api
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = ["sensor", "binary_sensor", "button"]
@@ -23,6 +23,15 @@ _LOGGER = logging.getLogger(__name__)
 # Repair of 5.3-5.4.1. The card source is now settled automatically, so the
 # issue is removed on start-up after an update instead of staying in Repairs.
 _RETIRED_ISSUES = ("legacy_card_resource",)
+RECOVERY_KEY = f"{DOMAIN}.recovery"
+
+
+def _access_store(hass, entry):
+    return Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.access", private=True, atomic_writes=True)
+
+
+def _recovery_store(hass):
+    return Store(hass, 1, RECOVERY_KEY, private=True, atomic_writes=True)
 
 
 def _delete_retired_issues(hass):
@@ -71,7 +80,9 @@ async def async_setup_entry(hass, entry):
     # One card source, settled now and after every resource change: the newer of
     # the integration's copy and a Dashboard (HACS plugin) download serves it.
     await frontend.async_register_card(hass)
-    store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.access", private=True, atomic_writes=True)
+    store = _access_store(hass, entry)
+    # Settings kept when Device Health was removed come back with the new entry.
+    await recovery.async_restore(store, _recovery_store(hass))
     hass.data[DOMAIN][entry.entry_id] = {"store": store}
     @callback
     def changed(event):
@@ -103,6 +114,10 @@ async def async_setup_entry(hass, entry):
                 f"{entry.entry_id}_{key}" for key in AGGREGATE_KEYS
             }:
                 hass.states.async_remove(entity.entity_id)
+    # Device problem notifications run with or without the published totals.
+    notifier = await notifications.async_setup_notifications(hass, battery_threshold(entry))
+    hass.data[DOMAIN][entry.entry_id]["notifier"] = notifier
+    entry.async_on_unload(notifier.async_start())
     async_dispatcher_send(hass, websocket_api.ACCESS_SIGNAL)
     return True
 
@@ -135,4 +150,10 @@ async def async_remove_entry(hass, entry):
     except Exception:
         _LOGGER.warning("Device Health resource could not be handed back", exc_info=True)
     await frontend.async_remove_ownership_if_empty(hass)
-    await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.access", private=True, atomic_writes=True).async_remove()
+    # Keep the administrator's settings as a recovery source: adding Device
+    # Health again restores feature access; notification settings and what was
+    # already reported stay in their own Store.
+    try:
+        await recovery.async_keep(_access_store(hass, entry), _recovery_store(hass))
+    except Exception:  # noqa: BLE001 - removal must not fail on a storage error
+        _LOGGER.warning("Device Health could not keep its access settings for recovery", exc_info=True)

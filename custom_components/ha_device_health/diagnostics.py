@@ -21,6 +21,15 @@ async def async_get_config_entry_diagnostics(hass, entry):
             features = (stored.get("policy") or {}).get("features") or {}
             policy = {"revision": stored.get("revision"), "customized_rules": sum(
                 1 for rules in features.values() if isinstance(rules, dict) for _ in rules)}
+    notifications = None
+    notifier = data.get("notifier")
+    if notifier is not None:
+        try:
+            config = await notifier.async_settings()
+            notifications = {"events": config["events"], "persistent": config["persistent"],
+                             "notify_services": len(config["notify_services"])}
+        except Exception:  # noqa: BLE001 - diagnostics must not fail on a damaged store
+            notifications = None
     values = runtime.values if runtime else (None, None, None, None)
     return {
         "version": VERSION,
@@ -33,4 +42,5 @@ async def async_get_config_entry_diagnostics(hass, entry):
             "last_refresh": runtime.last_refresh.isoformat() if runtime.last_refresh else None,
         },
         "feature_access": policy,
+        "notifications": notifications,
     }

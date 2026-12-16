@@ -141,6 +141,57 @@ async def set_policy(hass, connection, msg):
     except (PermissionError, ValueError, KeyError):
         connection.send_error(msg['id'], 'unauthorized', 'Access denied or invalid configuration')
 
+async def _admin_notifier(hass, connection):
+    """The running notifier, for an active administrator only."""
+    if not (await actor(hass, connection)).is_admin:
+        raise PermissionError('unauthorized')
+    entries = hass.data.get(DOMAIN, {})
+    notifier = next((data.get('notifier') for data in entries.values() if data.get('notifier')), None)
+    if notifier is None:
+        raise LookupError('not_loaded')
+    return notifier
+
+
+async def _notifications_reply(hass, connection, msg, work):
+    try:
+        connection.send_result(msg['id'], await work(await _admin_notifier(hass, connection)))
+    except PermissionError:
+        connection.send_error(msg['id'], 'unauthorized', 'Only administrators can change notifications')
+    except LookupError:
+        connection.send_error(msg['id'], 'not_loaded', 'Device Health is not loaded')
+    except ValueError as err:
+        connection.send_error(msg['id'], 'invalid_format', str(err))
+
+
+@websocket_api.websocket_command({vol.Required('type'): f'{DOMAIN}/notifications/get'})
+@websocket_api.async_response
+async def get_notifications(hass, connection, msg):
+    """Notification settings and the notify services an administrator can choose."""
+    from .notifications import notify_services
+
+    async def work(notifier):
+        return {'settings': await notifier.async_settings(), 'notify_services': notify_services(hass)}
+    await _notifications_reply(hass, connection, msg, work)
+
+
+@websocket_api.websocket_command({vol.Required('type'): f'{DOMAIN}/notifications/set', vol.Required('settings'): dict})
+@websocket_api.async_response
+async def set_notifications(hass, connection, msg):
+    async def work(notifier):
+        return {'settings': await notifier.async_save_settings(msg['settings'])}
+    await _notifications_reply(hass, connection, msg, work)
+
+
+@websocket_api.websocket_command({vol.Required('type'): f'{DOMAIN}/notifications/test'})
+@websocket_api.async_response
+async def test_notification(hass, connection, msg):
+    """One test notification through the saved channels: delivered, skipped, failed."""
+    async def work(notifier):
+        return await notifier.async_send_test()
+    await _notifications_reply(hass, connection, msg, work)
+
+
 def register(hass):
-    for command in (access, subscribe_access, capabilities, get_policy, set_policy):
+    for command in (access, subscribe_access, capabilities, get_policy, set_policy,
+                    get_notifications, set_notifications, test_notification):
         websocket_api.async_register_command(hass, command)

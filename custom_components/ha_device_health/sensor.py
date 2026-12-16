@@ -1,6 +1,6 @@
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import EntityCategory
-from .native import Aggregate
+from .native import Aggregate, Explained
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -10,7 +10,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     ])
 
 
-class Count(Aggregate, SensorEntity):
+class Count(Explained, SensorEntity):
     _platform_domain = 'sensor'
     _attr_state_class = SensorStateClass.MEASUREMENT
 

@@ -13,13 +13,43 @@
   "entity": {
     "sensor": {
       "offline": {
-        "name": "Offline devices"
+        "name": "Offline devices",
+        "state_attributes": {
+          "unknown_reason": {
+            "name": "Why the value is unknown",
+            "state": {
+              "no_connection_sensors": "No device reports its connection yet. Device Health counts devices with a connectivity sensor or a router-tracked device tracker. Add one, or wait until those sensors report a state.",
+              "no_battery_sensors": "No battery level in percent was found. Device Health counts battery sensors with the unit %. Devices without such a sensor are not counted.",
+              "no_connection_or_battery_sensors": "No device reports its connection or battery level yet. Add a connectivity sensor, a router-tracked device tracker or a battery sensor in %, or wait until they report a state."
+            }
+          }
+        }
       },
       "low_battery": {
-        "name": "Devices with low battery"
+        "name": "Devices with low battery",
+        "state_attributes": {
+          "unknown_reason": {
+            "name": "Why the value is unknown",
+            "state": {
+              "no_connection_sensors": "No device reports its connection yet. Device Health counts devices with a connectivity sensor or a router-tracked device tracker. Add one, or wait until those sensors report a state.",
+              "no_battery_sensors": "No battery level in percent was found. Device Health counts battery sensors with the unit %. Devices without such a sensor are not counted.",
+              "no_connection_or_battery_sensors": "No device reports its connection or battery level yet. Add a connectivity sensor, a router-tracked device tracker or a battery sensor in %, or wait until they report a state."
+            }
+          }
+        }
       },
       "problem_devices": {
-        "name": "Devices with problems"
+        "name": "Devices with problems",
+        "state_attributes": {
+          "unknown_reason": {
+            "name": "Why the value is unknown",
+            "state": {
+              "no_connection_sensors": "No device reports its connection yet. Device Health counts devices with a connectivity sensor or a router-tracked device tracker. Add one, or wait until those sensors report a state.",
+              "no_battery_sensors": "No battery level in percent was found. Device Health counts battery sensors with the unit %. Devices without such a sensor are not counted.",
+              "no_connection_or_battery_sensors": "No device reports its connection or battery level yet. Add a connectivity sensor, a router-tracked device tracker or a battery sensor in %, or wait until they report a state."
+            }
+          }
+        }
       },
       "last_refresh": {
         "name": "Last refresh"
@@ -27,7 +57,17 @@
     },
     "binary_sensor": {
       "problem": {
-        "name": "Problem"
+        "name": "Problem",
+        "state_attributes": {
+          "unknown_reason": {
+            "name": "Why the value is unknown",
+            "state": {
+              "no_connection_sensors": "No device reports its connection yet. Device Health counts devices with a connectivity sensor or a router-tracked device tracker. Add one, or wait until those sensors report a state.",
+              "no_battery_sensors": "No battery level in percent was found. Device Health counts battery sensors with the unit %. Devices without such a sensor are not counted.",
+              "no_connection_or_battery_sensors": "No device reports its connection or battery level yet. Add a connectivity sensor, a router-tracked device tracker or a battery sensor in %, or wait until they report a state."
+            }
+          }
+        }
       }
     },
     "button": {
