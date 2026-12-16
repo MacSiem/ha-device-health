@@ -11,7 +11,7 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed, async_mock_service
 
 from custom_components.ha_device_health import diagnostics
-from custom_components.ha_device_health.const import CONF_GLOBAL_AGGREGATES, DOMAIN
+from custom_components.ha_device_health.const import CONF_BATTERY_THRESHOLD, CONF_GLOBAL_AGGREGATES, DOMAIN
 from custom_components.ha_device_health.notifications import NOTIFICATION_ID, STORE_KEY, TEST_NOTIFICATION_ID
 
 
@@ -88,6 +88,68 @@ async def test_restart_does_not_report_the_same_problems_again(hass, hass_storag
     assert await hass.config_entries.async_reload(entry.entry_id)
     await _settle(hass, 3)
     assert NOTIFICATION_ID not in _notifications(hass) and len(calls) == 1
+
+
+async def _threshold(hass, entry, value):
+    """Save the threshold in the options; the integration reloads."""
+    hass.config_entries.async_update_entry(entry, options={**entry.options, CONF_BATTERY_THRESHOLD: value})
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def _with_phone(hass, entry):
+    calls = async_mock_service(hass, "notify", "mobile_app_phone")
+    await hass.data[DOMAIN][entry.entry_id]["notifier"].async_save_settings(
+        {"events": {"offline": True, "low_battery": True}, "persistent": True, "notify_services": ["mobile_app_phone"]})
+    return calls
+
+
+async def test_a_lower_threshold_after_a_reload_updates_the_notification(hass):
+    _device(hass, "hall", battery=8, name="Hall Sensor")
+    _device(hass, "door", battery=29, name="Door Sensor")
+    entry = await _setup(hass)
+    await _threshold(hass, entry, 30)
+    calls = await _with_phone(hass, entry)
+    await _settle(hass)
+    note = _notifications(hass)[NOTIFICATION_ID]
+    assert note["title"].endswith("(2)") and "Door Sensor" in note["message"]
+    assert len(calls) == 1
+    # Back to 20: a new notifier starts; the shown notification lists one device.
+    await _threshold(hass, entry, 20)
+    await _settle(hass, 2)
+    note = _notifications(hass)[NOTIFICATION_ID]
+    assert note["title"].endswith("(1)")
+    assert "Hall Sensor" in note["message"] and "Door Sensor" not in note["message"]
+    # Fewer problems are not news: nothing goes to the phone.
+    assert len(calls) == 1
+
+
+async def test_a_reload_with_the_same_problems_sends_nothing_and_keeps_the_notification(hass):
+    _device(hass, "hall", battery=8, name="Hall Sensor")
+    entry = await _setup(hass)
+    calls = await _with_phone(hass, entry)
+    await _settle(hass)
+    before = dict(_notifications(hass)[NOTIFICATION_ID])
+    assert len(calls) == 1
+    for minutes in (2, 3):
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        await _settle(hass, minutes)
+    assert len(calls) == 1
+    assert _notifications(hass)[NOTIFICATION_ID] == before, "the same notification is not written again"
+
+
+async def test_no_problems_after_a_reload_removes_the_notification(hass):
+    _device(hass, "door", battery=29, name="Door Sensor")
+    entry = await _setup(hass)
+    await _threshold(hass, entry, 30)
+    calls = await _with_phone(hass, entry)
+    await _settle(hass)
+    assert NOTIFICATION_ID in _notifications(hass) and len(calls) == 1
+    await _threshold(hass, entry, 20)
+    await _settle(hass, 2)
+    assert NOTIFICATION_ID not in _notifications(hass)
+    assert len(calls) == 1
 
 
 async def test_offline_device_is_reported_after_an_hour(hass, freezer):

@@ -5,7 +5,8 @@ notification that lists the devices needing attention. It is replaced, never
 duplicated, when the list changes and removed when every device is fine.
 Optionally the same summary goes to phones (notify.<service>) chosen by an
 administrator. What was already reported is kept in the Store, so a restart
-does not report the same problems again.
+does not report the same problems again. After a reload the notification
+still shown is updated (or removed) when the list differs.
 """
 from __future__ import annotations
 
@@ -83,8 +84,9 @@ class ProblemNotifier:
         self._lock = asyncio.Lock()
         self._cancel_later = None
         self._unsubs = []
-        # Persistent notifications are not kept over a restart; only a
-        # notification shown by this run is updated when the list shrinks.
+        # The problems listed in our notification, as last written by this run.
+        # None after a start or reload: the notification shown then (if any)
+        # comes from the previous run and is compared by its text instead.
         self._shown = None
 
     async def async_load(self):
@@ -165,11 +167,34 @@ class ProblemNotifier:
                 delivered = await self._deliver(title, text, config, NOTIFICATION_ID)
                 self._shown = due if config["persistent"] else None
                 return delivered
-            if self._shown is not None and self._shown != due and config["persistent"]:
+            existing = self._existing() if config["persistent"] else None
+            if existing is None:
+                # Not shown (turned off, dismissed, or gone with a restart of
+                # Home Assistant): nothing is shown again for old problems.
+                self._shown = None
+                return None
+            if self._shown is None:
+                # First check after a reload: the notification of the previous
+                # run may list problems that are fine now (for example after a
+                # lower threshold).
+                changed = (existing.get("title"), existing.get("message")) != (title, text)
+            else:
+                changed = self._shown != due
+            if changed:
                 # Same problems minus the ones that are fine again: replace quietly.
                 self._create(title, text, NOTIFICATION_ID)
-                self._shown = due
+            self._shown = due
             return None
+
+    def _existing(self):
+        """Our notification as Home Assistant shows it now, or None."""
+        from homeassistant.components import persistent_notification
+
+        try:
+            notifications = persistent_notification._async_get_or_create_notifications(self.hass)
+        except Exception:  # noqa: BLE001 - internal helper; without it nothing is replaced
+            return None
+        return notifications.get(NOTIFICATION_ID)
 
     def _create(self, title, text, notification_id):
         from homeassistant.components import persistent_notification

@@ -31,6 +31,8 @@
 - Alert times are shorter: in your Home Assistant language and time zone setting, without "GMT+1", and only the time for an alert from today.
 - A long battery name in **Batteries** wraps to two lines instead of being cut off, and the full name shows when you point at it.
 - Integration options (Settings → Devices & services → Device Health → Configure): the low battery threshold is a number box with "%" (1–100) instead of a slider that did not show its value, its description says it applies to the entities, the notifications and the card (instead of the card's `battery_warning`), and the step is titled "Device Health settings" instead of "Device totals". A saved threshold is kept; a saved 0 shows as 1 and stays in force until you save.
+- After the integration reloads (saving the options, a restart of the integration) the notification still shown is updated when the list of problems got shorter, and removed when no problem is left. Before, it kept the old list: after lowering the threshold from 30 % to 20 % it still said "(4)" and listed a battery at 29 %. The same problems after a reload are still not reported again, and phones get nothing new.
+- The threshold field in the integration options shows "%" once, as the unit of the box, not also in the label.
 
 
 ## 5.4.2 (2026-12-07)
