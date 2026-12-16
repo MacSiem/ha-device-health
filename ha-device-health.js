@@ -6739,8 +6739,39 @@ class HaDeviceHealthEditor extends HTMLElement {
   set hass(hass) {
     const previous = this._hass;
     this._hass = hass;
+    this._readThreshold();
     if (!previous || previous.language !== hass?.language || previous.areas !== hass?.areas) this._render();
     else if (this._form) this._form.hass = hass;
+  }
+  // 5.4.3: the integration's low battery threshold wins over battery_warning.
+  // An administrator learns here when the card's own value is not used.
+  async _readThreshold() {
+    const hass = this._hass;
+    if (hass?.user?.is_admin !== true || typeof hass.callWS !== 'function' || !hass.config?.components?.includes?.(DH_DOMAIN)) return;
+    if (this._thresholdConnection === hass.connection) return;
+    this._thresholdConnection = hass.connection;
+    try {
+      const access = await hass.callWS({type:'ha_device_health/access'});
+      const threshold = access?.status === 'active' ? access.battery_threshold : undefined;
+      this._integrationThreshold = Number.isFinite(threshold) ? threshold : null;
+    } catch (_) { this._integrationThreshold = null; }
+    this._renderThresholdNote();
+  }
+  _renderThresholdNote() {
+    const root = this.shadowRoot;
+    let note = root.querySelector('.dh-threshold-note');
+    const own = this._config.battery_warning === undefined || this._config.battery_warning === '' ? NaN : Number(this._config.battery_warning);
+    const threshold = this._integrationThreshold;
+    if (this._hass?.user?.is_admin !== true || !Number.isFinite(threshold) || !Number.isFinite(own) || own === threshold) { note?.remove(); return; }
+    if (!note) {
+      note = document.createElement('p');
+      note.className = 'dh-threshold-note';
+      note.setAttribute('role', 'note');
+      root.insertBefore(note, root.querySelector('ha-form'));
+    }
+    note.textContent = this._language() === 'pl'
+      ? `Próg z karty (${own}%) jest pomijany: obowiązuje próg integracji ${threshold}%, ustawiany w Ustawienia → Urządzenia oraz usługi → Device Health → Konfiguruj.`
+      : `The card's threshold (${own}%) is not used: the integration threshold of ${threshold}% applies, set in Settings → Devices & services → Device Health → Configure.`;
   }
   _language() { return dhPl(this._hass) || (!this._hass?.language && String(navigator.language || '').startsWith('pl')) ? 'pl' : 'en'; }
   // Area choices come from this Home Assistant; "No area" is the 5.3 value __none__.
@@ -6787,7 +6818,7 @@ class HaDeviceHealthEditor extends HTMLElement {
     const language = this._language();
     let form = this.shadowRoot.querySelector('ha-form');
     if (!form) {
-      this.shadowRoot.innerHTML = '<style>:host{display:block}</style>';
+      this.shadowRoot.innerHTML = '<style>:host{display:block}.dh-threshold-note{margin:0 0 12px;padding:8px 12px;border-radius:8px;background:color-mix(in srgb,var(--warning-color,#ffa600) 15%,transparent);color:var(--primary-text-color)}</style>';
       form = document.createElement('ha-form');
       form.addEventListener('value-changed', event => {
         event.stopPropagation();
@@ -6813,6 +6844,7 @@ class HaDeviceHealthEditor extends HTMLElement {
     form.schema = this._schema(language);
     form.computeLabel = item => names[item.name] ?? item.name;
     form.computeHelper = item => helpers[item.name];
+    this._renderThresholdNote();
   }
   connectedCallback() { this._render(); }
 }

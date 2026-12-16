@@ -15,6 +15,7 @@
 - Removing the integration keeps its settings. Adding Device Health again brings back feature access and the notification settings (before, feature access went back to the defaults).
 - Tapping **Save** in Feature access or the notification settings twice sends one request.
 - The availability in the device summary shows "— (no device reports its connection yet)" instead of "N/A".
+- The card's own low battery threshold (`battery_warning`) now defaults to 20 % instead of 30 %, the integration's default. With the integration installed, the threshold from the integration options takes precedence over `battery_warning` in the card YAML; when they differ, the card editor tells administrators that the card's value is not used and where to change the integration's threshold.
 
 **Fixed**
 

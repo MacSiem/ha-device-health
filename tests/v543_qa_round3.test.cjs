@@ -116,3 +116,35 @@ for (const [lang, description] of [['pl', 'Stan urządzeń, poziom baterii i ł�
     } finally { x.dom.window.close(); }
   });
 }
+
+// The integration threshold wins over the card's battery_warning; the editor says so.
+for (const source of SOURCES) {
+  test(`${source}: the card editor tells an administrator that the card threshold is not used`, async () => {
+    const dom = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/' });
+    try {
+      dom.window.eval(read(source));
+      const editorFor = async ({ language = 'pl', admin = true, config, integration = true }) => {
+        const editor = dom.window.document.createElement('ha-device-health-editor');
+        dom.window.document.body.append(editor);
+        editor.setConfig({ type: 'custom:ha-device-health', ...config });
+        editor.hass = { language, areas: {}, user: { id: 'u', is_admin: admin }, connection: {},
+          config: { components: integration ? ['ha_device_health'] : [] },
+          callWS: async ({ type }) => type === 'ha_device_health/access' ? { status: 'active', battery_threshold: 20 } : null };
+        await flush();
+        return editor;
+      };
+      const note = editor => editor.shadowRoot.querySelector('.dh-threshold-note')?.textContent || null;
+      let editor = await editorFor({ config: { battery_warning: 30 } });
+      assert.equal(note(editor), 'Próg z karty (30%) jest pomijany: obowiązuje próg integracji 20%, ustawiany w Ustawienia → Urządzenia oraz usługi → Device Health → Konfiguruj.');
+      editor.setConfig({ type: 'custom:ha-device-health', battery_warning: 20 });
+      assert.equal(note(editor), null, 'the same value: nothing to say');
+      editor.setConfig({ type: 'custom:ha-device-health', battery_warning: 45 });
+      assert.match(note(editor), /\(45%\)/, 'follows a changed value');
+      editor = await editorFor({ language: 'en', config: { battery_warning: 30 } });
+      assert.equal(note(editor), "The card's threshold (30%) is not used: the integration threshold of 20% applies, set in Settings → Devices & services → Device Health → Configure.");
+      assert.equal(note(await editorFor({ config: {} })), null, 'no battery_warning in YAML');
+      assert.equal(note(await editorFor({ admin: false, config: { battery_warning: 30 } })), null, 'administrators only');
+      assert.equal(note(await editorFor({ integration: false, config: { battery_warning: 30 } })), null, 'the card on its own uses its value');
+    } finally { dom.window.close(); }
+  });
+}
