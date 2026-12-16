@@ -1,4 +1,4 @@
-/* HA Tools split — ha-device-health v5.4.2 (2026-12-07) — single-tool standalone repo */
+/* HA Tools split — ha-device-health v5.4.3 (Unreleased) — single-tool standalone repo */
 (function() {
 'use strict';
 
@@ -2210,12 +2210,20 @@ function dhSummary(hass, config = {}, data = null) {
     return {icon:'mdi:counter', name, value:pl ? 'Sumy wyłączone' : 'Totals off',
       secondary:pl ? 'Włącz w opcjach Device Health' : 'Enable in Device Health options', state:'idle', actions:[]};
   }
+  // 5.4.3: every unknown value says why and what to do.
   if (!model?.available) {
     const value = model?.pending ? (pl ? 'Wczytywanie…' : 'Loading…') : model?.denied ? (pl ? 'Brak dostępu do diagnostyki' : 'No diagnostics access') : (pl ? 'Dane niedostępne' : 'Data unavailable');
-    return {icon:'mdi:devices', name, value, secondary:'', state:'idle', actions:[]};
+    const secondary = model?.pending ? (pl ? 'Czytam listę urządzeń' : 'Reading the device list')
+      : model?.denied ? (pl ? 'Poproś administratora o dostęp' : 'Ask an administrator for access')
+      : (pl ? 'Device Health nie działa: sprawdź Urządzenia oraz usługi' : 'Device Health is not running: check Devices & services');
+    return {icon:'mdi:devices', name, value, secondary, state:'idle', actions:[]};
   }
   const {problems, offline, low} = model;
-  if (problems === null || problems === undefined) return {icon:'mdi:devices', name, value:pl ? 'Stan nieznany' : 'State unknown', secondary:'', state:'idle', actions:[]};
+  if (problems === null || problems === undefined) {
+    const missing = offline == null && low == null ? (pl ? 'Brak czujników połączenia i baterii' : 'No connection or battery sensors')
+      : low == null ? (pl ? 'Brak czujników baterii w %' : 'No battery sensors in %') : (pl ? 'Brak czujników połączenia' : 'No connection sensors');
+    return {icon:'mdi:devices', name, value:pl ? 'Stan nieznany' : 'State unknown', secondary:missing, state:'idle', actions:[]};
+  }
   if (problems > 0) {
     const parts = [];
     if (offline > 0) parts.push(`${offline} offline`);
@@ -2944,6 +2952,9 @@ class HADeviceHealth extends HTMLElement {
     this._alertHistory = [];
     this._alertEpisodes.clear();
     this._acknowledgedAlerts.clear();
+    this._notifyDraft = null;
+    this._notifyServices = null;
+    this._notifyStatus = '';
   }
 
   _canAccess(feature, operation) {
@@ -3010,9 +3021,10 @@ class HADeviceHealth extends HTMLElement {
 
   async _openAccessManagement() {
     const hass = this._hass, session = this._readSession(), epoch = this._accessEpoch, entryId = this._access?.entry_id;
-    if (hass?.user?.is_admin !== true || this._access?.can_manage !== true || !entryId) return;
+    if (this._accessOpening || hass?.user?.is_admin !== true || this._access?.can_manage !== true || !entryId) return;
+    this._accessOpening = true;
     try {
-      const result = await hass.callWS({type:'ha_device_health/policy/get', entry_id:entryId});
+      const result = await hass.callWS({type:'ha_device_health/policy/get', entry_id:entryId}).finally(() => { this._accessOpening = false; });
       if (epoch !== this._accessEpoch || !this._sameReadSession(session, this._readSession())) return;
       if (!result?.policy?.features || !Number.isInteger(result.revision)) throw new Error('invalid_policy');
       this._accessPolicy = result;
@@ -3026,7 +3038,14 @@ class HADeviceHealth extends HTMLElement {
 
   async _saveAccessManagement() {
     const hass = this._hass, session = this._readSession(), epoch = this._accessEpoch, entryId = this._access?.entry_id;
-    if (hass?.user?.is_admin !== true || this._access?.can_manage !== true || !entryId || !this._accessPolicy) return;
+    // One save at a time: a second tap while it runs sends nothing.
+    if (this._accessSaving || hass?.user?.is_admin !== true || this._access?.can_manage !== true || !entryId || !this._accessPolicy) return;
+    this._accessSaving = true;
+    for (const button of this.shadowRoot.querySelectorAll('.access-save')) button.disabled = true;
+    try { await this._saveAccessPolicy(hass, session, epoch, entryId); } finally { this._accessSaving = false; }
+  }
+
+  async _saveAccessPolicy(hass, session, epoch, entryId) {
     const features = {};
     for (const select of this.shadowRoot.querySelectorAll('[data-access-rule]')) {
       const [feature, operation] = select.dataset.accessRule.split('-');
@@ -4214,7 +4233,8 @@ class HADeviceHealth extends HTMLElement {
             <div class="background-alerts-title">${this._t('backgroundAlerts')}</div>
             <div class="background-alerts-note">${this._t('backgroundNote')}</div>
           </div>
-          ${this._hass?.user?.is_admin === true && this._canAccess('actions', 'execute') ? `<button class="background-alerts-generate">${this._t('generateAutomations')}</button>` : ""}
+          ${this._hass?.user?.is_admin === true && this._canAccess('actions', 'execute') ? `<button class="background-alerts-generate">${this._t('generateAutomations')}</button>`
+            : this._hass?.user?.is_admin !== true ? `<span class="dh-admin-locked"><button type="button" class="background-alerts-locked" disabled aria-describedby="dh-generate-reason">${this._t('generateAutomations')}</button><span class="dh-admin-reason" id="dh-generate-reason">${this._lang === 'pl' ? 'Tylko administrator może tworzyć automatyzacje.' : 'Only an administrator can create automations.'}</span></span>` : ""}
         </div>
         <div class="background-alerts-status">
           <div><strong>${this._t('battery')}:</strong> ${_esc(batteryStatus)}</div>
@@ -4223,6 +4243,102 @@ class HADeviceHealth extends HTMLElement {
         ${resultHtml}
       </div>
     `;
+  }
+
+  // 5.4.3: device problem notifications run in the integration. Administrators
+  // change them here; household members see the controls greyed with the reason.
+  _nt(key) {
+    const text = this._lang === 'pl' ? {
+      title:'Powiadomienia o problemach', intro:'Device Health wysyła jedno powiadomienie w Home Assistant, gdy urządzenie jest offline dłużej niż 60 minut lub ma niską baterię (próg z opcji integracji). Powiadomienie znika, gdy wszystko wróci do normy.',
+      open:'Ustawienia powiadomień', adminOnly:'Tylko administrator może zmieniać powiadomienia.', noIntegration:'Powiadomienia wymagają integracji Device Health (Ustawienia → Urządzenia oraz usługi).',
+      offline:'Urządzenie offline dłużej niż 60 minut', low_battery:'Niska bateria', persistent:'Powiadomienie w Home Assistant', phones:'Telefony i inne usługi notify', noPhones:'Brak usług notify. Zainstaluj aplikację Home Assistant na telefonie, aby wysyłać na telefon.',
+      missing:'nie znaleziono, będzie pominięta', save:'Zapisz', test:'Wyślij powiadomienie testowe', close:'Zamknij', saved:'Zapisano.', loadFailed:'Nie udało się odczytać ustawień powiadomień. Spróbuj ponownie.', saveFailed:'Nie zapisano ustawień. Sprawdź uprawnienia i spróbuj ponownie.',
+      testSent:'Wysłano: {delivered}.', testSkipped:'Pominięto (brak usługi): {skipped}.', testFailed:'Nie udało się wysłać: {failed}.', testNone:'Nic nie wysłano: włącz co najmniej jeden kanał.', busy:'Trwa…'
+    } : {
+      title:'Problem notifications', intro:'Device Health sends one Home Assistant notification when a device is offline for more than 60 minutes or has a low battery (threshold from the integration options). The notification is removed when everything is fine again.',
+      open:'Notification settings', adminOnly:'Only an administrator can change notifications.', noIntegration:'Notifications need the Device Health integration (Settings → Devices & services).',
+      offline:'Device offline for more than 60 minutes', low_battery:'Low battery', persistent:'Notification in Home Assistant', phones:'Phones and other notify services', noPhones:'No notify services. Install the Home Assistant app on a phone to send notifications to it.',
+      missing:'not found, will be skipped', save:'Save', test:'Send test notification', close:'Close', saved:'Saved.', loadFailed:'Could not read the notification settings. Try again.', saveFailed:'Settings were not saved. Check permissions and try again.',
+      testSent:'Sent: {delivered}.', testSkipped:'Skipped (service missing): {skipped}.', testFailed:'Could not send: {failed}.', testNone:'Nothing was sent: turn on at least one channel.', busy:'Working…'
+    };
+    return text[key];
+  }
+
+  _renderNotificationSettings() {
+    // Without the integration (card only, or not set up) the administrator learns where notifications come from.
+    if (this._accessMode === 'absent' || this._accessMode === 'legacy') return this._hass?.user?.is_admin !== true ? '' : `<section class="dh-notify"><h4>${this._nt('title')}</h4><p>${this._nt('noIntegration')}</p></section>`;
+    if (this._accessMode !== 'ready') return '';
+    const admin = this._hass?.user?.is_admin === true && this._access?.can_manage === true;
+    const head = `<h4>${this._nt('title')}</h4><p>${this._nt('intro')}</p>`;
+    if (!admin) return `<section class="dh-notify">${head}<button type="button" class="dh-notify-open" disabled aria-describedby="dh-notify-reason">${this._nt('open')}</button><p class="dh-admin-reason" id="dh-notify-reason">${this._nt('adminOnly')}</p></section>`;
+    const busy = Boolean(this._notifyBusy);
+    const status = this._notifyStatus ? `<p class="dh-notify-status" role="status">${_esc(this._notifyStatus)}</p>` : '';
+    const draft = this._notifyDraft;
+    if (!draft) return `<section class="dh-notify">${head}<button type="button" class="dh-notify-open"${busy ? ' disabled' : ''}>${busy ? this._nt('busy') : this._nt('open')}</button>${status}</section>`;
+    const box = (attr, checked, label) => `<label class="dh-notify-row"><input type="checkbox" ${attr}${checked ? ' checked' : ''}${busy ? ' disabled' : ''}> <span>${label}</span></label>`;
+    const available = this._notifyServices || [];
+    const services = [...new Set([...available, ...draft.notify_services])].sort();
+    const phones = services.length ? services.map(name => box(`data-notify-service="${_esc(name)}"`, draft.notify_services.includes(name),
+      `notify.${_esc(name)}${available.includes(name) ? '' : ` <em>(${this._nt('missing')})</em>`}`)).join('') : `<p>${this._nt('noPhones')}</p>`;
+    return `<section class="dh-notify">${head}<fieldset${busy ? ' aria-busy="true"' : ''}>
+      ${box('data-notify-event="offline"', draft.events.offline, this._nt('offline'))}
+      ${box('data-notify-event="low_battery"', draft.events.low_battery, this._nt('low_battery'))}
+      ${box('data-notify-persistent', draft.persistent, this._nt('persistent'))}
+      <p class="dh-notify-label">${this._nt('phones')}</p>${phones}</fieldset>
+      <div class="dh-notify-actions"><button type="button" class="dh-notify-save"${busy ? ' disabled' : ''}>${this._nt('save')}</button><button type="button" class="dh-notify-test"${busy ? ' disabled' : ''}>${this._nt('test')}</button><button type="button" class="dh-notify-close"${busy ? ' disabled' : ''}>${this._nt('close')}</button></div>${status}</section>`;
+  }
+
+  _bindNotificationSettings() {
+    const root = this.shadowRoot;
+    root.querySelector('.dh-notify-open:not([disabled])')?.addEventListener('click', () => this._notifyRun('get'));
+    root.querySelector('.dh-notify-save')?.addEventListener('click', () => this._notifyRun('set'));
+    root.querySelector('.dh-notify-test')?.addEventListener('click', () => this._notifyRun('test'));
+    root.querySelector('.dh-notify-close')?.addEventListener('click', () => { if (this._notifyBusy) return; this._notifyDraft = null; this._notifyStatus = ''; this._render(); });
+    for (const input of root.querySelectorAll('.dh-notify input[type=checkbox]')) input.addEventListener('change', () => {
+      const draft = this._notifyDraft; if (!draft) return;
+      if (input.dataset.notifyEvent) draft.events[input.dataset.notifyEvent] = input.checked;
+      else if (input.hasAttribute('data-notify-persistent')) draft.persistent = input.checked;
+      else if (input.dataset.notifyService) {
+        const name = input.dataset.notifyService;
+        draft.notify_services = input.checked ? [...new Set([...draft.notify_services, name])].sort() : draft.notify_services.filter(item => item !== name);
+      }
+    });
+  }
+
+  // One request at a time: a second tap while one runs is ignored.
+  async _notifyRun(kind) {
+    const hass = this._hass, epoch = this._accessEpoch;
+    if (this._notifyBusy || hass?.user?.is_admin !== true || this._access?.can_manage !== true || typeof hass.callWS !== 'function') return;
+    if (kind !== 'get' && !this._notifyDraft) return;
+    this._notifyBusy = kind; this._notifyStatus = ''; this._render();
+    try {
+      if (kind === 'get') {
+        const result = await hass.callWS({type:'ha_device_health/notifications/get'});
+        if (epoch !== this._accessEpoch) return;
+        this._notifyServices = Array.isArray(result?.notify_services) ? result.notify_services : [];
+        const settings = result?.settings || {};
+        this._notifyDraft = {events:{offline:settings.events?.offline !== false, low_battery:settings.events?.low_battery !== false},
+          persistent:settings.persistent !== false, notify_services:Array.isArray(settings.notify_services) ? [...settings.notify_services] : []};
+      } else if (kind === 'set') {
+        const result = await hass.callWS({type:'ha_device_health/notifications/set', settings:JSON.parse(JSON.stringify(this._notifyDraft))});
+        if (epoch !== this._accessEpoch) return;
+        if (result?.settings) this._notifyDraft = JSON.parse(JSON.stringify(result.settings));
+        this._notifyStatus = this._nt('saved');
+      } else {
+        const result = await hass.callWS({type:'ha_device_health/notifications/test'});
+        if (epoch !== this._accessEpoch) return;
+        const parts = [];
+        const labels = {delivered:'testSent', skipped:'testSkipped', failed:'testFailed'};
+        for (const [key, label] of Object.entries(labels)) if (Array.isArray(result?.[key]) && result[key].length) parts.push(this._nt(label).replace('{' + key + '}', result[key].join(', ')));
+        this._notifyStatus = parts.length ? parts.join(' ') : this._nt('testNone');
+      }
+    } catch (_) {
+      if (epoch !== this._accessEpoch) return;
+      this._notifyStatus = this._nt(kind === 'get' ? 'loadFailed' : 'saveFailed');
+    } finally {
+      if (epoch === this._accessEpoch) { this._notifyBusy = null; this._render(); }
+      else this._notifyBusy = null;
+    }
   }
 
   _renderBackgroundAutomationDialog() {
@@ -5349,7 +5465,9 @@ class HADeviceHealth extends HTMLElement {
     const online = devices.filter((d) => d.status === "online").length;
     const unlinkedEntities = this._unlinkedEntityCount();
     const observed = devices.filter(device => device.status !== 'unknown').length;
-    const availability = observed ? dhPercent(this._hass, (online / observed) * 100, 1, 1) : 'N/A';
+    // 5.4.3: an unknown availability says why instead of "N/A".
+    const availability = observed ? dhPercent(this._hass, (online / observed) * 100, 1, 1)
+      : `— <span class="dh-unknown-reason">(${this._lang === 'pl' ? 'żadne urządzenie nie zgłasza jeszcze stanu połączenia' : 'no device reports its connection yet'})</span>`;
 
     const batteryNeedingAttention = new Set(batteries
       .filter(battery => battery.level <= this._config.battery_warning)
@@ -5645,7 +5763,7 @@ class HADeviceHealth extends HTMLElement {
             ${this._t('activeAlerts')}: ${this._registryIdentityUnknown() ? '—' : visibleAlerts.length}
           </div>
           ${this._lastHiddenAlert && this._canAccess('actions', 'visible') && this._canAccess('actions', 'read') && this._canAccess('actions', 'execute') ? `<div role="status">${this._lang === "pl" ? "Alert ukryty" : "Alert hidden"} <button type="button" class="alert-undo">${this._lang === "pl" ? "Cofnij" : "Undo"}</button></div>` : ""}
-          ${this._renderBackgroundAlertsSection()}
+          ${this._renderBackgroundAlertsSection()}${this._renderNotificationSettings()}
       `;
 
       if (visibleAlerts.length === 0 && !this._registryIdentityUnknown()) {
@@ -5732,6 +5850,15 @@ class HADeviceHealth extends HTMLElement {
 /* Recorder history owns one bounded projection; no external renderer. */
 .device-history { margin:20px 0 0; padding:18px; border:1px solid var(--divider-color,#ddd); border-radius:var(--bento-radius-sm,12px); background:var(--card-background-color,#fff); color:var(--primary-text-color,#222); min-width:0; }
 .access-policy { padding:16px; border:1px solid var(--divider-color,#ddd); border-radius:12px; }
+/* dh-notify styles */
+.dh-notify { margin:16px 0; padding:16px; border:1px solid var(--divider-color,#ddd); border-radius:12px; overflow-wrap:anywhere; }
+.dh-notify h4 { margin:0 0 6px; font-size:15px; } .dh-notify p { margin:6px 0; font-size:13px; line-height:1.5; color:var(--secondary-text-color,#555); }
+.dh-notify fieldset { border:0; margin:0; padding:0; min-width:0; } .dh-notify-row { display:flex; align-items:center; gap:8px; min-height:44px; font-size:14px; }
+.dh-notify-row input { inline-size:20px; block-size:20px; margin:0; flex:none; } .dh-notify-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+.dh-notify button,.dh-admin-locked button { min-height:44px; font:inherit; padding:8px 14px; border-radius:8px; border:1px solid var(--divider-color,#aaa); background:var(--card-background-color,#fff); color:var(--primary-text-color,#222); cursor:pointer; max-width:100%; }
+.dh-notify button:disabled,.dh-admin-locked button:disabled { opacity:.55; cursor:not-allowed; }
+.dh-admin-locked { display:inline-flex; flex-direction:column; align-items:flex-start; gap:4px; } .dh-admin-reason { font-size:12px; color:var(--secondary-text-color,#555); }
+/* end dh-notify styles */
 .access-policy-rows { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr)); gap:12px; }
 .access-policy label { display:grid; gap:4px; } .access-policy button,.access-policy select,.access-policy textarea,.access-manage { min-height:44px; font:inherit; }
 .access-policy textarea { width:100%; box-sizing:border-box; }
@@ -6178,6 +6305,8 @@ ${_FAMILY_RECORD_CSS}
       if (!this._canAccess('actions', 'visible') || !this._canAccess('actions', 'read') || !this._canAccess('actions', 'execute')) return;
       this._acknowledgedAlerts.delete(this._lastHiddenAlert); this._lastHiddenAlert = null; this._update();
     });
+
+    this._bindNotificationSettings();
 
     const backgroundGenerate = this.shadowRoot.querySelector(".background-alerts-generate");
     if (backgroundGenerate) {

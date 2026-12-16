@@ -41,12 +41,21 @@ const distBack = html => html.replace(DIST_CSS, '')
 const PL_PERCENT = /(\d),(\d)&nbsp;%|(\d)&nbsp;%/g;
 const percentBack = html => html.replace(PL_PERCENT, (match, a, b, c) => c ? `${c}%` : `${a}.${b}%`);
 
+// 5.4.3, device problem notifications: the styles of the notification settings
+// and the settings section in the Alerts tab are checked, then removed.
+const NOTIFY_CSS = /\/\* dh-notify styles \*\/\n[\s\S]*?\/\* end dh-notify styles \*\/\n/;
+const NOTIFY_SECTION = /<section class="dh-notify">[\s\S]*?<\/section>/;
+const notifyBack = (html, name) => {
+  assert.equal((html.match(NOTIFY_CSS) || []).length, 1, `${name}: the notification styles`);
+  return html.replace(NOTIFY_CSS, '').replace(NOTIFY_SECTION, '');
+};
+
 for (const file of SOURCES) {
   test(`${file}: cards without variant render as 5.4.0 apart from the named 5.4.1 changes (DOM, grid and card size)`, () => {
     const now = renderNoVariant(readFileSync(join(__dirname, '..', file), 'utf8'));
     assert.deepEqual(now.map(row => row.name), golden.map(row => row.name));
     for (const [index, expected] of golden.entries()) {
-      let html = now[index].html;
+      let html = notifyBack(now[index].html, expected.name);
       assert.equal((html.match(TABLIST) || []).length, 1, `${expected.name}: one tablist`);
       let tabs = 0;
       html = html.replace(TAB, (match, start, active, selected, tabindex) => {

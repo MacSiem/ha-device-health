@@ -309,7 +309,11 @@ test('a household member sends no administrator request and gets no administrato
           assert.equal(root.querySelector('[data-device-dashboard-footer]'), null, `${tab}: no "add to my dashboard"`);
           assert.equal(root.querySelector('.migration-notice'), null, `${tab}: no migration notice`);
           assert.equal(root.querySelector('.donate-section'), null, `${tab}: no support link`);
-          assert.deepEqual([...root.querySelectorAll('button:disabled')].map(button => button.className).filter(name => !/pagination|page-btn/.test(name)), [], `${tab}: no disabled administrator buttons`);
+          // 5.4.3: administrator controls are shown greyed, each with the reason in words.
+          for (const button of [...root.querySelectorAll('button:disabled')].filter(item => !/pagination|page-btn/.test(item.className))) {
+            const reason = root.getElementById(button.getAttribute('aria-describedby') || '');
+            assert.ok(reason && /administrator/.test(reason.textContent), `${tab}: ${button.className} says why it is disabled`);
+          }
         }
       }
       const after = calls.filter(type => /^ha_device_health\/policy\/|^lovelace\/|^call_service|^post /.test(type));
