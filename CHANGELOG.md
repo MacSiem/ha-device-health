@@ -1,6 +1,6 @@
 # Changelog — Device Health
 
-## 5.4.3 (Unreleased)
+## 5.4.3 (2026-12-16)
 
 **Added**
 
