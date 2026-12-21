@@ -2,6 +2,16 @@
 
 ![Device Health — batteries, offline and weak devices](banner.png)
 
+
+<!-- marketing-gallery -->
+<p align="center">
+  <a href="docs/screenshots/marketing/showcase-01.jpg"><img src="docs/screenshots/marketing/showcase-01-800.jpg" alt="Batteries before they die" width="400"></a>
+  <a href="docs/screenshots/marketing/showcase-02.jpg"><img src="docs/screenshots/marketing/showcase-02-800.jpg" alt="Problems, flagged" width="400"></a><br>
+  <a href="docs/screenshots/marketing/showcase-03.jpg"><img src="docs/screenshots/marketing/showcase-03-800.jpg" alt="Network health" width="400"></a>
+  <a href="docs/screenshots/marketing/showcase-04.jpg"><img src="docs/screenshots/marketing/showcase-04-800.jpg" alt="Every device, checked" width="400"></a>
+</p>
+<!-- /marketing-gallery -->
+
 Monitor the health of your Home Assistant devices from one Lovelace card:
 battery levels, availability and alerts. Zero configuration — add the card and it
 joins Home Assistant's device and entity registries automatically.
