@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Device Health marketing harness</title>
+<style>
+  html, body { margin: 0; padding: 24px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body.light { background: #f4f5f7; color-scheme: light; }
+  body.light ha-device-health { --card-background-color: #ffffff; --primary-background-color: #f4f5f7; --primary-text-color: #1f2328; --secondary-text-color: #5f6670; }
+  body.dark { background: #111318; color-scheme: dark; }
+  body.dark ha-device-health { --card-background-color: #1c1e26; --primary-background-color: #111318; --primary-text-color: #e6e8ee; --secondary-text-color: #9aa1ad; }
+  ha-device-health { display: block; }
+</style>
+</head>
+<body>
+<script>
+  const params = new URLSearchParams(location.search);
+  const theme = params.get('theme') === 'dark' ? 'dark' : 'light';
+  const tab = params.get('tab') || 'devices';
+  document.body.className = theme;
+  try {
+    localStorage.clear();
+    localStorage.setItem('ha-intro-dismissed-ha-device-health', '1');
+    localStorage.setItem('ha-device-health-support-dismissed', '1');
+    localStorage.setItem('ha-tools-device-health-settings', JSON.stringify({ _activeTab: tab }));
+  } catch (e) {}
+</script>
+<ha-device-health id="card"></ha-device-health>
+<script src="../../../ha-device-health.js"></script>
+<script>
+(function () {
+  const width = Number(params.get('width') || 480);
+  const card = document.getElementById('card');
+  card.style.width = width + 'px';
+  const now = Date.now(); const M = 60000, H = 3600000, D = 86400000;
+  const iso = ago => new Date(now - ago).toISOString();
+
+  const areas = {};
+  [['living_room','Living Room'],['kitchen','Kitchen'],['hallway','Hallway'],['bedroom','Bedroom'],['garage','Garage'],['garden','Garden'],['office','Office']]
+    .forEach(([id, name]) => { areas[id] = { area_id: id, name, icon: null }; });
+
+  const devices = [], entityReg = [], states = {};
+  const hex = n => Array.from({length: n}, (_, i) => ((i * 37 + n * 11) % 256).toString(16).padStart(2, '0'));
+  let seq = 0;
+  function device(name, area, manufacturer, model, connections, ents) {
+    const id = 'd' + (++seq).toString(16).padStart(4, '0') + 'a7c3e9b14f2d';
+    devices.push({ id, name, name_by_user: null, area_id: area, manufacturer, model, connections: connections || [], identifiers: [], disabled_by: null, entry_type: null, via_device_id: null, config_entries: [] });
+    ents.forEach(e => {
+      entityReg.push({ entity_id: e.entity_id, device_id: id, area_id: null, disabled_by: null, hidden_by: null, platform: 'x', name: null });
+      states[e.entity_id] = e;
+    });
+    return id;
+  }
+  function st(entity_id, state, attrs, ago) {
+    return { entity_id, state: String(state), attributes: attrs || {}, last_changed: iso(ago), last_updated: iso(Math.min(ago, 2 * M)), context: { id: 'c' + entity_id.length } };
+  }
+  const bat = (base, name, v, ago) => st('sensor.' + base + '_battery', v, { friendly_name: name + ' Battery', device_class: 'battery', unit_of_measurement: '%', state_class: 'measurement' }, ago);
+  const lqi = (base, name, v, ago) => st('sensor.' + base + '_signal_strength', v, { friendly_name: name + ' Signal strength', device_class: 'signal_strength', unit_of_measurement: 'dBm' }, ago);
+  const zig = ieee => [['zigbee', ieee]];
+  const mac = m => [['mac', m]];
+
+  device('Hallway Motion Sensor', 'hallway', 'Aqara', 'Motion Sensor P1 (RTCGQ14LM)', zig('54:ef:44:10:00:6a:1c:21'), [
+    st('binary_sensor.hallway_motion', 'off', { friendly_name: 'Hallway Motion', device_class: 'motion' }, 7 * M),
+    bat('hallway_motion_sensor', 'Hallway Motion Sensor', 64, 9 * H), lqi('hallway_motion_sensor', 'Hallway Motion Sensor', -71, 4 * M)]);
+  device('Kitchen Leak Sensor', 'kitchen', 'Aqara', 'Water Leak Sensor (SJCGQ11LM)', zig('00:15:8d:00:05:2b:91:e4'), [
+    st('binary_sensor.kitchen_leak', 'off', { friendly_name: 'Kitchen Leak', device_class: 'moisture' }, 2 * D),
+    bat('kitchen_leak_sensor', 'Kitchen Leak Sensor', 8, 3 * H), lqi('kitchen_leak_sensor', 'Kitchen Leak Sensor', -88, 11 * M)]);
+  device('Front Door Lock', 'hallway', 'Nuki', 'Smart Lock 3.0 Pro', [['bluetooth', 'D4:3A:7F:21:9C:05']], [
+    st('lock.front_door', 'locked', { friendly_name: 'Front Door' }, 38 * M),
+    bat('front_door_lock', 'Front Door Lock', 18, 5 * H), lqi('front_door_lock', 'Front Door Lock', -74, 6 * M)]);
+  device('Aqara Door Sensor', 'living_room', 'Aqara', 'Door and Window Sensor (MCCGQ11LM)', zig('00:15:8d:00:04:7f:12:aa'), [
+    st('binary_sensor.balcony_door', 'off', { friendly_name: 'Balcony Door', device_class: 'door' }, 52 * M),
+    bat('balcony_door_sensor', 'Balcony Door Sensor', 91, 2 * D), lqi('balcony_door_sensor', 'Balcony Door Sensor', -63, 9 * M)]);
+  device('Bedroom Window Sensor', 'bedroom', 'IKEA', 'PARASOLL Door/Window Sensor', zig('84:2e:14:ff:fe:2c:08:61'), [
+    st('binary_sensor.bedroom_window', 'off', { friendly_name: 'Bedroom Window', device_class: 'window' }, 6 * H),
+    bat('bedroom_window_sensor', 'Bedroom Window Sensor', 37, 14 * H), lqi('bedroom_window_sensor', 'Bedroom Window Sensor', -79, 15 * M)]);
+  device('Garage Door Sensor', 'garage', 'Aqara', 'Door and Window Sensor (MCCGQ11LM)', zig('00:15:8d:00:06:a0:3c:17'), [
+    st('binary_sensor.garage_door', 'off', { friendly_name: 'Garage Door', device_class: 'garage_door' }, 3 * H),
+    bat('garage_door_sensor', 'Garage Door Sensor', 13, 7 * H), lqi('garage_door_sensor', 'Garage Door Sensor', -84, 12 * M)]);
+  device('Living Room Lamp', 'living_room', 'Signify', 'Hue White Ambiance E27', zig('00:17:88:01:0b:4d:e2:90'), [
+    st('light.living_room_lamp', 'on', { friendly_name: 'Living Room Lamp', brightness: 180, color_mode: 'color_temp' }, 24 * M),
+    lqi('living_room_lamp', 'Living Room Lamp', -56, 3 * M)]);
+  device('Hue Dimmer Switch', 'bedroom', 'Signify', 'Hue Dimmer Switch (RWL022)', zig('00:17:88:01:0c:11:7a:3d'), [
+    bat('hue_dimmer_switch', 'Hue Dimmer Switch', 71, 1 * D), lqi('hue_dimmer_switch', 'Hue Dimmer Switch', -68, 22 * M)]);
+  device('Kitchen Smoke Detector', 'kitchen', 'Heiman', 'Smart Smoke Sensor (HS1SA)', zig('0c:43:14:ff:fe:9b:51:08'), [
+    st('binary_sensor.kitchen_smoke', 'off', { friendly_name: 'Kitchen Smoke', device_class: 'smoke' }, 12 * D),
+    bat('kitchen_smoke_detector', 'Kitchen Smoke Detector', 46, 2 * D), lqi('kitchen_smoke_detector', 'Kitchen Smoke Detector', -66, 18 * M)]);
+  device('Garden Weather Station', 'garden', 'Netatmo', 'Outdoor Module (NAModule1)', [['mac', '02:00:00:5a:3e:d1']], [
+    st('sensor.garden_temperature', '4.6', { friendly_name: 'Garden Temperature', device_class: 'temperature', unit_of_measurement: '°C' }, 6 * M),
+    bat('garden_weather_station', 'Garden Weather Station', 26, 1 * D),
+    st('sensor.garden_weather_station_rssi', '-77', { friendly_name: 'Garden Weather Station RSSI', unit_of_measurement: 'dBm', connection_type: 'wifi' }, 6 * M)]);
+  device('Bedroom Thermostat', 'bedroom', 'tado°', 'Smart Radiator Thermostat X', [['mac', 'ac:9e:17:3b:22:f0']], [
+    st('climate.bedroom', 'heat', { friendly_name: 'Bedroom Thermostat', current_temperature: 20.5, temperature: 21 }, 41 * M),
+    bat('bedroom_thermostat', 'Bedroom Thermostat', 54, 3 * D)]);
+  device('Shelly Plus 1PM', 'garage', 'Shelly', 'Shelly Plus 1PM', mac('a8:03:2a:b4:6e:10'), [
+    st('switch.garage_light', 'off', { friendly_name: 'Garage Light' }, 5 * H),
+    st('sensor.shelly_plus_1pm_wifi_signal', '-67', { friendly_name: 'Shelly Plus 1PM WiFi signal', device_class: 'signal_strength', unit_of_measurement: 'dBm', ssid: 'HomeNet', ip: '192.168.1.42' }, 2 * M)]);
+  device('Sonos One', 'living_room', 'Sonos', 'One (Gen 2)', mac('48:a6:b8:5c:0e:7d'), [
+    st('media_player.sonos_one', 'playing', { friendly_name: 'Sonos One', volume_level: 0.28, media_title: 'Morning Jazz' }, 16 * M),
+    st('sensor.sonos_one_wifi_signal', '-49', { friendly_name: 'Sonos One WiFi signal', device_class: 'signal_strength', unit_of_measurement: 'dBm', ssid: 'HomeNet', ip: '192.168.1.31' }, 1 * M)]);
+  device('Roborock S8', 'living_room', 'Roborock', 'S8 Pro Ultra', mac('b0:4a:39:7e:12:c8'), [
+    st('vacuum.roborock_s8', 'docked', { friendly_name: 'Roborock S8', battery_level: 100 }, 2 * H),
+    st('sensor.roborock_s8_wifi_signal', '-61', { friendly_name: 'Roborock S8 WiFi signal', device_class: 'signal_strength', unit_of_measurement: 'dBm', ssid: 'HomeNet', ip: '192.168.1.55' }, 3 * M)]);
+  device('Office Desk Lamp', 'office', 'WiZ', 'Smart Bulb A60 Tunable White', mac('44:4f:8e:13:a2:6b'), [
+    st('light.office_desk_lamp', 'off', { friendly_name: 'Office Desk Lamp' }, 3 * H),
+    st('sensor.office_desk_lamp_rssi', '-89', { friendly_name: 'Office Desk Lamp RSSI', device_class: 'signal_strength', unit_of_measurement: 'dBm', ssid: 'HomeNet', ip: '192.168.1.64' }, 4 * M)]);
+  device('Office Printer', 'office', 'Brother', 'HL-L2350DW', mac('3c:2a:f4:90:5d:41'), [
+    st('device_tracker.office_printer', 'not_home', { friendly_name: 'Office Printer', source_type: 'router', ip: '192.168.1.120', is_wired: true }, 3 * H + 12 * M),
+    st('sensor.office_printer_status', 'idle', { friendly_name: 'Office Printer Status' }, 3 * H + 14 * M)]);
+  device('Garden Pump Plug', 'garden', 'Shelly', 'Shelly Plug S', mac('c4:5b:be:61:0a:2f'), [
+    st('switch.garden_pump', 'unavailable', { friendly_name: 'Garden Pump', restored: true }, 19 * H),
+    st('sensor.garden_pump_power', 'unavailable', { friendly_name: 'Garden Pump Power', device_class: 'power', unit_of_measurement: 'W' }, 19 * H)]);
+  device('Living Room TV', 'living_room', 'LG', 'OLED55C3', mac('a8:23:fe:91:4c:7e'), [
+    st('media_player.living_room_tv', 'off', { friendly_name: 'Living Room TV', ip: '192.168.1.28', is_wired: true }, 9 * H)]);
+
+  states['automation.ha_device_health_battery_alert'] = st('automation.ha_device_health_battery_alert', 'on', { friendly_name: 'Device Health: battery alert', last_triggered: iso(3 * H), id: 'dh_battery' }, 6 * D);
+  states['automation.ha_device_health_offline_alert'] = st('automation.ha_device_health_offline_alert', 'on', { friendly_name: 'Device Health: offline alert', last_triggered: iso(2 * H + 10 * M), id: 'dh_offline' }, 6 * D);
+  states['sun.sun'] = st('sun.sun', 'below_horizon', { friendly_name: 'Sun' }, 1 * M);
+
+  // Recorder history for the lock: battery drains over the week, a few unavailable blips.
+  function history(ids, startIso, endIso) {
+    const start = Date.parse(startIso), end = Date.parse(endIso), out = {};
+    for (const id of ids) {
+      const s = states[id]; if (!s) continue;
+      const rows = [];
+      if (id === 'sensor.front_door_lock_battery') {
+        const pts = [[6.9, 44], [6.3, 42], [5.6, 39], [4.8, 36], [4.1, 33], [3.4, 30], [2.6, 27], [1.9, 24], [1.2, 21], [0.6, 20], [0.21, 18]];
+        pts.forEach(([d, v]) => rows.push({ s: String(v), lu: (now - d * D) / 1000, a: s.attributes }));
+      } else if (id === 'lock.front_door') {
+        [[6.5,'locked'],[5.2,'unlocked'],[5.19,'locked'],[3.3,'unavailable'],[3.28,'locked'],[1.4,'unlocked'],[1.39,'locked']].forEach(([d, v]) => rows.push({ s: v, lu: (now - d * D) / 1000, a: s.attributes }));
+      } else if (id === 'sensor.front_door_lock_signal_strength') {
+        [[6.8,-72],[4.0,-75],[3.3,'unavailable'],[3.28,-74],[0.3,-74]].forEach(([d, v]) => rows.push({ s: String(v), lu: (now - d * D) / 1000, a: s.attributes }));
+      }
+      out[id] = rows.filter(r => r.lu * 1000 >= start && r.lu * 1000 < end);
+    }
+    return out;
+  }
+
+  const access = { status: 'active', revision: 3, can_manage: true, entry_id: null,
+    features: { diagnostics: { visible: true, read: true }, history: { visible: true, read: true }, actions: { visible: true, read: true, execute: true } } };
+  const listeners = {};
+  const connection = {
+    connected: true,
+    addEventListener: (t, f) => { (listeners[t] = listeners[t] || []).push(f); },
+    removeEventListener: () => {},
+    subscribeEvents: async () => () => {},
+    subscribeMessage: async () => () => {},
+  };
+  const hass = {
+    language: 'en', selectedLanguage: 'en',
+    locale: { language: 'en', number_format: 'language', time_format: '24', date_format: 'language', time_zone: 'server' },
+    themes: { darkMode: theme === 'dark', default_theme: 'default', themes: {} }, selectedTheme: null,
+    config: { version: '2026.12.1', time_zone: 'Europe/London', components: ['history', 'recorder', 'ha_device_health', 'automation', 'zha', 'mobile_app'], unit_system: { temperature: '°C' }, location_name: 'Home' },
+    user: { id: 'u-owner-01', name: 'Alex', is_admin: true, is_owner: true, is_active: true, group_ids: ['system-admin'] },
+    states, areas, devices: Object.fromEntries(devices.map(d => [d.id, d])), entities: Object.fromEntries(entityReg.map(e => [e.entity_id, e])),
+    services: { notify: { mobile_app_pixel_8: {}, persistent_notification: {} }, automation: { reload: {} } },
+    connection,
+    callWS: async (msg) => {
+      switch (msg.type) {
+        case 'config/device_registry/list': return devices;
+        case 'config/entity_registry/list': return entityReg;
+        case 'ha_device_health/access': return access;
+        case 'ha_device_health/notifications/get': return { settings: { offline: true, low_battery: true, persistent: true, notify_services: ['mobile_app_pixel_8'] }, notify_services: ['mobile_app_pixel_8'] };
+        case 'ha_device_health/policy/get': return { revision: 3, policy: { schema: 1, features: {} } };
+        case 'config/auth/list': return [];
+        case 'history/history_during_period': return history(msg.entity_ids, msg.start_time, msg.end_time);
+        default: console.warn('unmocked WS', msg.type); return {};
+      }
+    },
+    callApi: async () => ({}),
+    callService: async () => ({}),
+    formatEntityState: s => s.state,
+    localize: k => k,
+  };
+  card.setConfig({ type: 'custom:ha-device-health', default_tab: tab });
+  card.hass = hass;
+  setTimeout(() => { card.hass = { ...hass }; }, 300);
+  window.__hass = hass;
+})();
+</script>
+</body>
+</html>

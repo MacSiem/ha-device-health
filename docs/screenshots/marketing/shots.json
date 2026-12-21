@@ -1,0 +1,50 @@
+{
+ "root": "/private/tmp/claude-501/s/313991504018/scratchpad/shots/render/ha-device-health-v5.4.3",
+ "out": "/Volumes/Samsung_SSD/dev/repos/ha-device-health-shots-20261221/docs/screenshots/marketing",
+ "dpr": 2,
+ "forbid": [
+  "QA ",
+  "QA_",
+  "Synthetic",
+  "synthetic",
+  "Demo",
+  "demo",
+  "Test ",
+  "Lorem",
+  "qa_"
+ ],
+ "shots": [
+  {
+   "file": "01-batteries-light.png",
+   "url": "/docs/screenshots/marketing/harness.html?theme=light&tab=batteries&width=560",
+   "width": 560,
+   "selector": "ha-device-health",
+   "wait": 2500,
+   "maxHeight": 968
+  },
+  {
+   "file": "02-alerts-light.png",
+   "url": "/docs/screenshots/marketing/harness.html?theme=light&tab=alerts&width=560",
+   "width": 560,
+   "selector": "ha-device-health",
+   "wait": 2500,
+   "maxHeight": 1040
+  },
+  {
+   "file": "03-network-dark.png",
+   "url": "/docs/screenshots/marketing/harness.html?theme=dark&tab=network&width=560",
+   "width": 560,
+   "selector": "ha-device-health",
+   "wait": 2500,
+   "maxHeight": 1097
+  },
+  {
+   "file": "04-devices-light.png",
+   "url": "/docs/screenshots/marketing/harness.html?theme=light&tab=devices&width=560",
+   "width": 560,
+   "selector": "ha-device-health",
+   "wait": 2500,
+   "maxHeight": 1106
+  }
+ ]
+}
