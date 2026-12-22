@@ -10,14 +10,14 @@ SUPPORTED_HA_VERSIONS = {'2025.2.0', '2026.11.3', '2026.12.0b3'}
 
 
 def temporary_parent() -> Path:
-    """Use GitHub's ephemeral workspace in CI and the SSD for local QA."""
+    """Use GitHub's ephemeral workspace in CI; locally TMPDIR or the system default."""
     if os.environ.get('GITHUB_ACTIONS') == 'true':
         runner_temp = os.environ.get('RUNNER_TEMP')
         if not runner_temp:
             raise RuntimeError('RUNNER_TEMP is required in GitHub Actions')
         parent = Path(runner_temp)
     else:
-        parent = Path('/Volumes/Samsung_SSD')
+        parent = Path(tempfile.gettempdir())
     parent.mkdir(parents=True, exist_ok=True)
     return parent
 

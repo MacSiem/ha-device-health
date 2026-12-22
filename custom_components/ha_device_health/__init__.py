@@ -83,7 +83,62 @@ async def async_setup_entry(hass, entry):
     store = _access_store(hass, entry)
     # Settings kept when Device Health was removed come back with the new entry.
     await recovery.async_restore(store, _recovery_store(hass))
+    before = _registered_ids(hass, entry)
     hass.data[DOMAIN][entry.entry_id] = {"store": store}
+    # Listeners and timers of this attempt. Home Assistant 2025.2 does not run
+    # async_on_unload after a failed setup, so they are handed over on success.
+    stops = []
+    try:
+        await _async_start_entry(hass, entry, stops)
+    except BaseException:
+        await _async_discard_failed_setup(hass, entry, before, stops)
+        raise
+    for stop in stops:
+        entry.async_on_unload(stop)
+    async_dispatcher_send(hass, websocket_api.ACCESS_SIGNAL)
+    return True
+
+
+def _registered_ids(hass, entry):
+    """(entity registry IDs, device registry IDs) the entry has now."""
+    return (
+        {item.entity_id for item in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)},
+        {item.id for item in dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)},
+    )
+
+
+async def _async_discard_failed_setup(hass, entry, before, stops):
+    """Undo what a failed setup attempt created; what existed before stays.
+
+    Stored settings and notification memory are never touched. Each step is
+    separate, so one failure does not hide the setup error.
+    """
+    for stop in reversed(stops):
+        stop()
+    for platform in PLATFORMS:
+        try:
+            await hass.config_entries.async_unload_platforms(entry, [platform])
+        except ValueError:
+            pass  # This platform was never set up.
+        except Exception:  # noqa: BLE001
+            _LOGGER.warning("Device Health could not unload %s after a failed setup", platform, exc_info=True)
+    try:
+        await frontend.async_discard_created_card(hass)
+        await frontend.async_remove_ownership_if_empty(hass)
+    except Exception:  # noqa: BLE001
+        _LOGGER.warning("Device Health could not remove the card resource of a failed setup", exc_info=True)
+    entities, devices = before
+    new_entities, new_devices = _registered_ids(hass, entry)
+    for entity_id in new_entities - entities:
+        er.async_get(hass).async_remove(entity_id)
+    for device_id in new_devices - devices:
+        dr.async_get(hass).async_update_device(device_id, remove_config_entry_id=entry.entry_id)
+    hass.data[DOMAIN].pop(entry.entry_id, None)
+    async_dispatcher_send(hass, websocket_api.ACCESS_SIGNAL)
+
+
+async def _async_start_entry(hass, entry, stops):
+    """Everything setup starts once the entry has its data."""
     @callback
     def changed(event):
         if event.event_type == EVENT_STATE_CHANGED:
@@ -98,13 +153,13 @@ async def async_setup_entry(hass, entry):
                 return
         async_dispatcher_send(hass, SIGNAL)
     for event in (EVENT_STATE_CHANGED, dr.EVENT_DEVICE_REGISTRY_UPDATED, er.EVENT_ENTITY_REGISTRY_UPDATED):
-        entry.async_on_unload(hass.bus.async_listen(event, changed))
-    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+        stops.append(hass.bus.async_listen(event, changed))
+    stops.append(entry.add_update_listener(_async_options_updated))
     hass.data[DOMAIN][entry.entry_id]["platforms_loaded"] = global_aggregates(entry)
     if hass.data[DOMAIN][entry.entry_id]["platforms_loaded"]:
         runtime = native.AggregateRuntime(hass, entry)
         hass.data[DOMAIN][entry.entry_id]["runtime"] = runtime
-        entry.async_on_unload(runtime.async_start())
+        stops.append(runtime.async_start())
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     else:
         # Clear any current states left by an older release; retain registry IDs
@@ -117,9 +172,7 @@ async def async_setup_entry(hass, entry):
     # Device problem notifications run with or without the published totals.
     notifier = await notifications.async_setup_notifications(hass, battery_threshold(entry))
     hass.data[DOMAIN][entry.entry_id]["notifier"] = notifier
-    entry.async_on_unload(notifier.async_start())
-    async_dispatcher_send(hass, websocket_api.ACCESS_SIGNAL)
-    return True
+    stops.append(notifier.async_start())
 
 async def _async_options_updated(hass, entry):
     await hass.config_entries.async_reload(entry.entry_id)

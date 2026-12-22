@@ -1,12 +1,22 @@
-"""Native aggregate entities, computed once per relevant state or registry change."""
+"""Native aggregate entities, computed once per burst of relevant changes."""
+import logging
+
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.util import dt as dt_util
 from .const import DOMAIN, SIGNAL, SIGNAL_VALUES, battery_threshold
 from .frontend import VERSION
 from .model import evaluate, unknown_reason
+
+_LOGGER = logging.getLogger(__name__)
+# Changes are collected for this long and computed once. The timer is not
+# restarted by later changes, so a total (and the problem alarm) is never
+# older than this, however busy Home Assistant is.
+COALESCE_SECONDS = 2
 
 
 @callback
@@ -25,27 +35,52 @@ def compute(hass, threshold):
 
 
 class AggregateRuntime:
-    """Shared values of the published aggregates; one computation per change."""
+    """Shared values of the published aggregates; one computation per burst."""
 
     def __init__(self, hass, entry):
         self.hass = hass
         self.threshold = battery_threshold(entry)
         self.values = (None, None, None, None)
         self.last_refresh = None
+        self._debouncer = Debouncer(
+            hass, _LOGGER, cooldown=COALESCE_SECONDS, immediate=False, function=self._async_compute)
 
     @callback
     def async_start(self):
+        """Compute now and follow changes; returns the function that stops it."""
         self.async_refresh()
-        return async_dispatcher_connect(self.hass, SIGNAL, self._async_changed)
+        unsubs = [
+            async_dispatcher_connect(self.hass, SIGNAL, self._async_changed),
+            self.hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._async_shutdown),
+        ]
+
+        @callback
+        def stop():
+            for unsub in unsubs:
+                unsub()
+            self._async_shutdown()
+
+        return stop
+
+    @callback
+    def _async_shutdown(self, _event=None):
+        self._debouncer.async_shutdown()
 
     @callback
     def _async_changed(self):
+        # A change while the timer runs is part of that computation; one that
+        # arrives during the cooldown after it starts the next one.
+        self._debouncer.async_schedule_call()
+
+    @callback
+    def _async_compute(self):
         self.values = compute(self.hass, self.threshold)
         async_dispatcher_send(self.hass, SIGNAL_VALUES)
 
     @callback
     def async_refresh(self):
         """Full refresh: recompute, record the time and update every entity."""
+        self._debouncer.async_cancel()  # This computation covers the pending one.
         self.values = compute(self.hass, self.threshold)
         self.last_refresh = dt_util.utcnow()
         async_dispatcher_send(self.hass, SIGNAL_VALUES)

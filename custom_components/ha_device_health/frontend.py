@@ -34,7 +34,7 @@ from homeassistant.helpers.storage import Store
 CARD_FILENAME = "ha-device-health.js"
 CARD_URL = "/ha_device_health/ha-device-health.js"
 STATIC_URL_BASE = "/ha_device_health"
-VERSION = "5.4.3"
+VERSION = "5.4.4"
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -78,6 +78,9 @@ class _ResourceOwnership:
         self.card_url = versioned_card_url()
         self.pending: asyncio.Task | None = None
         self.unsubscribe: list = []
+        # Resources added since the running setup began, so that a setup that
+        # fails can take back exactly those.
+        self.created: list[dict[str, str]] = []
 
     def store(self) -> Store:
         return Store(self.hass, 1, OWNERSHIP_KEY, private=True, atomic_writes=True)
@@ -359,6 +362,7 @@ async def _async_reconcile_storage(hass: HomeAssistant, state: _ResourceOwnershi
         return "foreign_resource"
     if keep is None:
         created = await resources.async_create_item({"res_type": "module", "url": target})
+        state.created.append(_receipt(created))
         if winner == INTEGRATION:
             await _save_created(state, resources, owned, created)
     elif keep["url"] != target:
@@ -425,6 +429,7 @@ async def async_register_card(hass: HomeAssistant) -> str:
     state = _ownership(hass)
     await _async_stop(hass, state)
     state.closed = False
+    state.created = []
     try:
         result = await async_reconcile_card(hass)
         _watch(hass, state)
@@ -470,6 +475,24 @@ async def _async_hand_back(hass: HomeAssistant, resources: Any) -> str | None:
     for item in own:
         await resources.async_delete_item(item["id"])
     return result
+
+
+async def async_discard_created_card(hass: HomeAssistant) -> None:
+    """A failed setup: stop following changes and delete what it created.
+
+    Resources that existed before this setup stay, as does a created one that
+    was edited meanwhile.
+    """
+    state = _ownership(hass)
+    await _async_stop(hass, state)
+    async with state.lock:
+        if not state.created:
+            return
+        resources = _resources(hass)
+        owned = await state.load()
+        for record in list(state.created):
+            await _delete_owned(state, resources, owned, record)
+            state.created.remove(record)
 
 
 async def async_unregister_card(hass: HomeAssistant, *, hand_back: bool = False) -> None:

@@ -1,5 +1,6 @@
 """Device Health in a real Home Assistant test instance."""
 import json
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -19,7 +20,7 @@ from custom_components.ha_device_health.const import CONF_GLOBAL_AGGREGATES, DOM
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "custom_components" / DOMAIN
-CARD_URL = "/ha_device_health/ha-device-health.js?v=5.4.3"
+CARD_URL = "/ha_device_health/ha-device-health.js?v=5.4.4"
 LEGACY_HACS_URL = "/hacsfiles/ha-device-health/ha-device-health.js?hacstag=123456789432"
 UNRELATED_URL = "/hacsfiles/other-card/other-card.js?hacstag=1"
 
@@ -76,7 +77,7 @@ async def test_opted_in_aggregates_have_translations_and_a_service_device(hass):
     device = dr.async_get(hass).async_get(device_ids.pop())
     assert device.name == "Device Health"
     assert device.entry_type is dr.DeviceEntryType.SERVICE
-    assert device.sw_version == "5.4.3"
+    assert device.sw_version == "5.4.4"
     for language in ("en", "pl"):
         strings = json.loads((COMPONENT / "translations" / f"{language}.json").read_text(encoding="utf-8"))
         for item in entities:
@@ -313,8 +314,15 @@ async def test_unload_and_remove_delete_only_own_resource_and_data(hass, hass_st
                 and key not in (f"{DOMAIN}.recovery", f"{DOMAIN}.notifications")]
 
 
+async def _coalesced(hass):
+    """Let the collected changes be computed."""
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=native.COALESCE_SECONDS + 0.1))
+    await hass.async_block_till_done()
+
+
 async def test_unrelated_state_changes_do_not_recompute_aggregates(hass):
     entry = await _setup(hass, aggregates=True)
+    await _coalesced(hass)  # The changes made by setup itself.
     calls = []
     original = native.evaluate
 
@@ -327,9 +335,11 @@ async def test_unrelated_state_changes_do_not_recompute_aggregates(hass):
             hass.states.async_set("sensor.kitchen_power", str(value), {"unit_of_measurement": "W", "device_class": "power"})
             hass.states.async_set("sensor.kitchen_humidity", str(40 + value), {"unit_of_measurement": "%", "device_class": "humidity"})
             await hass.async_block_till_done()
+        await _coalesced(hass)
         assert calls == []
         hass.states.async_set("sensor.remote_battery", "10", {"unit_of_measurement": "%", "device_class": "battery"})
         await hass.async_block_till_done()
+        await _coalesced(hass)
         assert calls
     assert hass.states.get("sensor.device_health_low_battery").state == "1"
     assert entry.state is ConfigEntryState.LOADED

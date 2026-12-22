@@ -1,5 +1,5 @@
 'use strict';
-// 5.4.1: card layout 1.0.3 (ha-tools-shared d057bff) with the full-card window
+// Card layout 1.0.4 (ha-tools-shared e2128b9) with the full-card window
 // revision 2, Home Assistant's toolbar on a narrow sidebar panel, the tab bar as
 // a tablist, household members without administrator requests or actions, and
 // background updates that neither serialize every state nor replace a list the
@@ -14,7 +14,7 @@ const { JSDOM } = require('jsdom');
 const SOURCES = ['ha-device-health.js', 'custom_components/ha_device_health/www/ha-device-health.js'];
 const read = file => readFileSync(join(__dirname, '..', file), 'utf8');
 const DIALOG = 'ha-tools-full-card-dialog-v1';
-const LAYOUT_SHA = '23dc9e1be8262e1f655f74cdb2d1e1de19738d269f8810832cf1f5a31af2a9a5';
+const LAYOUT_SHA = 'd20f816edec8c73720bcc5c4726f1997be417d1387d1d00f165248f4156010bd';
 const flush = async (turns = 8) => { for (let i = 0; i < turns; i += 1) await new Promise(resolve => setTimeout(resolve, 0)); };
 const plain = value => JSON.parse(JSON.stringify(value));
 
@@ -68,12 +68,12 @@ function mount(dom, config, hass) {
 const deepActive = doc => { let a = doc.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; return a; };
 
 for (const source of SOURCES) {
-  test(`${source}: card layout 1.0.3 is inlined once with its provenance`, () => {
+  test(`${source}: card layout 1.0.4 is inlined once with its provenance`, () => {
     const code = read(source);
     assert.equal(createHash('sha256').update(readFileSync(join(__dirname, '..', 'shared', 'ha-tools-card-layout.js'))).digest('hex'), LAYOUT_SHA);
-    assert.ok(code.includes(`// Provenance: ha-tools-shared shared/ha-tools-card-layout.js 1.0.3 SHA256 ${LAYOUT_SHA}\n// HA_CARD_LAYOUT_START\n`));
+    assert.ok(code.includes(`// Provenance: ha-tools-shared shared/ha-tools-card-layout.js 1.0.4 SHA256 ${LAYOUT_SHA}\n// HA_CARD_LAYOUT_START\n`));
     assert.equal(code.split('function createCardLayoutV1(').length, 2);
-    assert.match(code, /const LAYOUT_VERSION = '1\.0\.3';/);
+    assert.match(code, /const LAYOUT_VERSION = '1\.0\.4';/);
     assert.match(code, /const DIALOG_REVISION = 2;/);
   });
 }

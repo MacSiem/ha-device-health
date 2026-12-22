@@ -1,6 +1,6 @@
 {
- "root": "/private/tmp/claude-501/s/313991504018/scratchpad/shots/render/ha-device-health-v5.4.3",
- "out": "/Volumes/Samsung_SSD/dev/repos/ha-device-health-shots-20261221/docs/screenshots/marketing",
+ "root": "<root>",
+ "out": "docs/screenshots/marketing",
  "dpr": 2,
  "forbid": [
   "QA ",

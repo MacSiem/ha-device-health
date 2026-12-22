@@ -18,7 +18,7 @@ class FrontendDeliveryTest(unittest.IsolatedAsyncioTestCase):
     async def test_create_restart_and_unload_only_owned_resource(self):
         self.assertEqual(await self.h.start(self), "integration")
         self.assertEqual(await self.h.start(self), "integration")
-        self.assertEqual(self.h.urls_now(), ["/ha_device_health/ha-device-health.js?v=5.4.3"])
+        self.assertEqual(self.h.urls_now(), ["/ha_device_health/ha-device-health.js?v=5.4.4"])
         self.assertEqual([record["id"] for record in self.h.owned()], [self.h.resources.items[0]["id"]])
         await self.frontend.async_unregister_card(self.hass)
         self.assertEqual(self.h.resources.items, [])

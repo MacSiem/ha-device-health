@@ -1,5 +1,18 @@
 # Changelog — Device Health
 
+## 5.4.4 (Unreleased)
+
+**Changed**
+
+- Busy systems do less work. Many changes at once are now counted together, so the totals and the problem alarm update within about 2 seconds.
+- Device history shows states in your language instead of raw values such as "unavailable", "on" or "off".
+- Small card sizes: warning and error backgrounds are a little lighter, a cut-off name shows in full when you point at it, and a household member's compact card keeps the same height as an administrator's.
+
+**Fixed**
+
+- On a Polish server, the automations created from the card send their notifications in Polish. Create them again from the card to update existing ones.
+- If setting up Device Health fails partway, it no longer leaves unfinished entities or a card resource behind.
+
 ## 5.4.3 (2026-12-16)
 
 **Added**

@@ -106,7 +106,7 @@ remain unknown and do not become a zero signal value.
 
 ## Installation
 
-Current version: **5.4.3**.
+Current version: **5.4.4**.
 
 Device Health 5.3 and later require Home Assistant 2025.2 or later. Version
 4.3.2 remains the release for Home Assistant 2024.1–2025.1.
@@ -140,7 +140,7 @@ copy the folder `custom_components/ha_device_health` to
 - **YAML-managed resources** are never edited. The integration adds the card as
   a frontend module only when your resources do not list a copy that can load.
   To list the integration's copy yourself, use
-  `/ha_device_health/ha-device-health.js?v=5.4.3` with `type: module`.
+  `/ha_device_health/ha-device-health.js?v=5.4.4` with `type: module`.
 - Removing or disabling the integration hands the card back to the Dashboard
   entry, if it is still installed.
 
@@ -182,7 +182,7 @@ skopiuj folder `custom_components/ha_device_health` do
 - **Zasoby zarządzane w YAML** nie są edytowane. Integracja dodaje kartę jako
   moduł frontendu tylko wtedy, gdy zasoby nie wskazują działającej kopii.
   Kopię integracji możesz wpisać sam:
-  `/ha_device_health/ha-device-health.js?v=5.4.3` z `type: module`.
+  `/ha_device_health/ha-device-health.js?v=5.4.4` z `type: module`.
 - Usunięcie albo wyłączenie integracji oddaje kartę wpisowi Dashboard, jeśli
   jest zainstalowany.
 
