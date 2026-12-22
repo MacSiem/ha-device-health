@@ -60,3 +60,15 @@ test('shared result labels are readable on a tinted light background', () => {
     assert.ok(ratio(color, back) >= 4.5, `${kind}: ${ratio(color, back).toFixed(2)}`);
   }
 });
+
+test('the "Add to dashboard" dialog has a readable link and Add button', () => {
+  const blend = 'color-mix\\(in srgb,var\\(--primary-color,#1565c0\\) 60%,var\\(--primary-text-color,#202124\\)\\)';
+  assert.match(source, new RegExp(`\\[data-add\\]\\{background:${blend};color:var\\(--card-background-color,#fff\\)\\}`));
+  assert.match(source, new RegExp(`\\[data-ha-tools-placement\\] a\\{[^}]*color:${blend}\\}`));
+  for (const [text, card] of [['#141414', '#ffffff'], ['#212121', '#ffffff'], ['#e1e1e1', '#1c1c1c']]) {
+    for (const primary of ['#009ac7', '#03a9f4', '#1565c0']) {
+      const color = over(hex(primary), 0.6, hex(text));
+      assert.ok(ratio(color, hex(card)) >= 4.5, `${primary} on ${card}: ${ratio(color, hex(card)).toFixed(2)}`);
+    }
+  }
+});
