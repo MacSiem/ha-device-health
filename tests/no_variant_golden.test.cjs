@@ -10,6 +10,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { test } = require('node:test');
 const { renderNoVariant } = require('./helpers/no_variant_render.cjs');
+const { contrastBack } = require('./helpers/contrast_544.cjs');
 
 const golden = JSON.parse(readFileSync(join(__dirname, 'fixtures', 'no_variant_render_5.4.0.json'), 'utf8'));
 const SOURCES = ['ha-device-health.js', 'custom_components/ha_device_health/www/ha-device-health.js'];
@@ -108,7 +109,7 @@ for (const file of SOURCES) {
     const now = renderNoVariant(readFileSync(join(__dirname, '..', file), 'utf8'));
     assert.deepEqual(now.map(row => row.name), golden.map(row => row.name));
     for (const [index, expected] of golden.entries()) {
-      let html = alertTimeBack(batteryBack(notifyBack(now[index].html, expected.name), expected.name), expected.name);
+      let html = alertTimeBack(batteryBack(notifyBack(contrastBack(now[index].html, expected.name), expected.name), expected.name), expected.name);
       assert.equal((html.match(TABLIST) || []).length, 1, `${expected.name}: one tablist`);
       let tabs = 0;
       html = html.replace(TAB, (match, start, active, selected, tabindex) => {

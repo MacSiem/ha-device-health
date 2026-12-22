@@ -12,6 +12,7 @@
 
 - On a Polish server, the automations created from the card send their notifications in Polish. Create them again from the card to update existing ones.
 - If setting up Device Health fails partway, it no longer leaves unfinished entities or a card resource behind.
+- Battery and signal values, status labels, the active tab and highlighted buttons have stronger contrast in the light and dark theme, so they are easy to read.
 
 ## 5.4.3 (2026-12-16)
 

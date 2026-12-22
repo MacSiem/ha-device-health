@@ -78,6 +78,11 @@ const HA_DEVICE_HEALTH_BENTO_CSS = `
   --bento-info: #06b6d4;
   --bento-info-light: rgba(6, 182, 212, 0.10);
   --bento-info-border: rgba(6, 182, 212, 0.25);
+  /* Text needs 4.5:1 on the light tints; the fills and borders keep the bright colours. */
+  --primary-text: #1d4ed8;
+  --success-text: #047857;
+  --warning-text: #92400e;
+  --error-text: #b91c1c;
 
   /* Theme */
   --bento-bg:     var(--primary-background-color, #fafaf9);
@@ -153,6 +158,10 @@ const HA_DEVICE_HEALTH_BENTO_CSS = `
     --bento-info:    #22d3ee;
     --bento-info-light:     rgba(34, 211, 238, 0.12);
     --bento-info-border:    rgba(34, 211, 238, 0.30);
+    --primary-text: var(--bento-primary);
+    --success-text: var(--bento-success);
+    --warning-text: var(--bento-warning);
+    --error-text: var(--bento-error);
     --bento-shadow-sm: 0 1px 2px rgba(0,0,0,0.4);
     --bento-shadow-md: 0 4px 12px rgba(0,0,0,0.4), 0 2px 6px rgba(0,0,0,0.2);
     --bento-shadow-lg: 0 24px 48px -12px rgba(0,0,0,0.6), 0 12px 24px -8px rgba(0,0,0,0.3);
@@ -4105,6 +4114,11 @@ class HADeviceHealth extends HTMLElement {
     return "#10B981";
   }
 
+  // The bars keep the bright level colours; the numbers need readable ones.
+  _levelTextColor(fill) {
+    return { "#10B981": "var(--success-text)", "#3B82F6": "var(--primary-text)", "#F59E0B": "var(--warning-text)" }[fill] || "var(--error-text)";
+  }
+
   _getSignalColor(rssi) {
     if (rssi > -50) return "#10B981";
     if (rssi > -70) return "#3B82F6";
@@ -4951,7 +4965,7 @@ class HADeviceHealth extends HTMLElement {
       }
 
       .tab-btn.active {
-        color: var(--pc) !important;
+        color: var(--primary-text) !important;
         background: var(--cbg) !important;
         border-bottom-color: var(--pc);
       }
@@ -5031,9 +5045,9 @@ class HADeviceHealth extends HTMLElement {
       }
 
       button.active {
-        background: var(--pc);
+        background: var(--bento-primary-hover);
         color: white;
-        border-color: var(--pc);
+        border-color: var(--bento-primary-hover);
       }
 
       .status-badge {
@@ -5085,6 +5099,7 @@ class HADeviceHealth extends HTMLElement {
 
       .device-table th:hover {
         background: var(--dc);
+        color: var(--tc);
       }
 
       .device-table td {
@@ -5396,6 +5411,8 @@ class HADeviceHealth extends HTMLElement {
         border-color: rgba(239, 68, 68, 0.25);
       }
 
+      :host(:not(.bento-dark)) .ht-result-state--success { color: #1e6b35; }
+      :host(:not(.bento-dark)) .ht-result-state--unconfirmed { color: #9a4900; }
       :host(:not(.bento-dark)) .ht-result-state--partial { color: #895b00; }
       :host(:not(.bento-dark)) .automation-result-success { color: #237b3d; }
       :host(:not(.bento-dark)) .automation-result-error,
@@ -5528,8 +5545,8 @@ class HADeviceHealth extends HTMLElement {
       }
 
       .automation-dialog-actions .primary {
-        background: var(--pc);
-        border-color: var(--pc);
+        background: var(--bento-primary-hover);
+        border-color: var(--bento-primary-hover);
         color: white;
       }
 
@@ -5580,9 +5597,9 @@ class HADeviceHealth extends HTMLElement {
       }
 
       .pagination-btn:hover:not(:disabled) {
-        background: var(--pc);
+        background: var(--bento-primary-hover);
         color: white;
-        border-color: var(--pc);
+        border-color: var(--bento-primary-hover);
       }
 
       .pagination-btn:disabled {
@@ -5820,7 +5837,7 @@ class HADeviceHealth extends HTMLElement {
                         <div class="battery-bar">
                           <div class="battery-fill" style="width: 100%; background: ${color};"></div>
                         </div>
-                        <div class="battery-percent" style="color: ${color};">${_esc(dhPercent(this._hass, battery.level, 1))}</div>
+                        <div class="battery-percent" style="color: ${this._levelTextColor(color)};">${_esc(dhPercent(this._hass, battery.level, 1))}</div>
                       </div>
                     </div>
                   `;
@@ -5905,7 +5922,7 @@ class HADeviceHealth extends HTMLElement {
           <div style="margin-bottom: 10px; padding: 8px; border: 1px solid var(--dc); border-radius: 8px;">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
               <span style="font-size:13px;font-weight:600;color:var(--tc);">${_esc(device.name)}</span>
-              ${hasRssi ? '<span style="font-size:12px;color:' + color + ';font-weight:500;">' + _esc(dhNumber(this._hass, device.rssi, 1)) + ' dBm</span>' : ''}
+              ${hasRssi ? '<span style="font-size:12px;color:' + this._levelTextColor(color) + ';font-weight:500;">' + _esc(dhNumber(this._hass, device.rssi, 1)) + ' dBm</span>' : ''}
             </div>
             ${details.length > 0 ? '<div style="font-size:11px;color:var(--ts);display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px;">' + details.join(' &middot; ') + '</div>' : ''}
             ${hasRssi ? '<div class="rssi-bar"><div class="rssi-indicator"><div class="rssi-fill" style="width:' + strength + '%;background:' + color + ';"></div></div></div>' : ''}
@@ -6142,7 +6159,7 @@ class HADeviceHealth extends HTMLElement {
 /* First-run intro banner — premium */
 .intro-banner {  position: relative; padding: 18px 52px 18px 22px; margin: 0 0 18px;  background: linear-gradient(135deg, rgba(99,102,241,0.08), rgba(236,72,153,0.06));  border: 1px solid rgba(99,102,241,0.20);  border-radius: var(--bento-radius-sm, 12px);  font-size: 13px; line-height: 1.55; overflow: hidden;  font-family: 'Inter', sans-serif; letter-spacing: -0.005em;  animation: bentoSlideIn 0.4s cubic-bezier(0.4, 0, 0.2, 1);}
 .intro-banner::before {  content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px;  background: linear-gradient(90deg, #6366f1, #8b5cf6, #ec4899);}
-.intro-banner .intro-headline {  font-weight: 700; font-size: 14.5px; margin-bottom: 10px; letter-spacing: -0.02em;  background: linear-gradient(135deg, #6366f1, #ec4899);  -webkit-background-clip: text; background-clip: text; color: transparent;  display: flex; align-items: center; gap: 8px;}
+.intro-banner .intro-headline {  font-weight: 700; font-size: 14.5px; margin-bottom: 10px; letter-spacing: -0.02em;  background: linear-gradient(135deg, #4f46e5, #be185d);  -webkit-background-clip: text; background-clip: text; color: transparent;  display: flex; align-items: center; gap: 8px;}
 .intro-banner .intro-steps {  margin: 8px 0 0; padding: 0; list-style: none; counter-reset: introstep;}
 .intro-banner .intro-steps li {  margin-bottom: 8px; line-height: 1.55; color: var(--bento-text, #0c0a09);  padding-left: 32px; position: relative; counter-increment: introstep;  font-size: 12.5px;}
 .intro-banner .intro-steps li::before {  content: counter(introstep); position: absolute; left: 0; top: -1px;  width: 22px; height: 22px; border-radius: 50%;  background: var(--bento-card, #fff); border: 1px solid rgba(99,102,241,0.25);  display: flex; align-items: center; justify-content: center;  font-size: 11px; font-weight: 800; color: #6366f1;  font-family: 'JetBrains Mono', ui-monospace, monospace;  font-feature-settings: 'tnum' 1;}
