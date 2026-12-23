@@ -93,6 +93,23 @@ for (const variant of ['tile', 'button', 'compact']) {
     await x.page.evaluate(() => { document.body.style.paddingTop = '4px'; }); const box = await x.button('[data-hat-open]').boundingBox();
     const at = [Math.min(366, box.x + box.width - 4), 24]; await x.page.mouse.click(...at); await x.page.waitForTimeout(gap); await x.page.mouse.click(...at); await x.page.waitForTimeout(200); return async () => assert.equal(await x.dialog(), true); }));
 }
+// The window and the card in it both guard the keys: every control in the window must still react to the space bar.
+for (const native of [false, true]) for (const variant of ['tile', 'button', 'compact']) test(`the space bar works on the controls inside the card window (${variant}${native ? ', Home Assistant dialog' : ''})`, { skip, timeout: 60000 }, () => withCard({ variant }, async x => {
+  const { page } = x, inner = page.locator('ha-tools-full-card-dialog-v1 ha-device-health'), press = async (target, times = 1) => {
+    await target.focus(); for (let i = 0; i < times; i += 1) { await page.keyboard.down('Space'); await page.waitForTimeout(40); } await page.keyboard.up('Space'); await page.waitForTimeout(250); };
+  await x.hold('[data-hat-open]', 'Space'); await inner.waitFor(); await inner.evaluate(card => card.setActiveTab('alerts')); await page.waitForTimeout(250);
+  await press(inner.locator('.dh-notify-open').first()); await inner.locator('.dh-notify-save').waitFor({ timeout: 3000 });
+  const box = inner.locator('input[type=checkbox]:not(:disabled)').first(), before = await box.isChecked(); await press(box); assert.equal(await box.isChecked(), !before, 'check box');
+  await press(inner.locator('.dh-notify-save').first(), 20); assert.equal(await x.count('notifications/set'), 1, 'held: saved once');
+  await press(inner.locator('.access-manage').first()); await inner.locator('.access-save').waitFor({ timeout: 3000 });
+  await press(inner.locator('.access-cancel').first(), 20); assert.equal(await inner.locator('.access-save').count(), 0, 'held on Cancel');
+  const left = await inner.locator('.alert-dismiss').count(); await press(inner.locator('.alert-dismiss').first()); assert.equal(await inner.locator('.alert-dismiss').count(), left - 1, 'one alert hidden');
+}, { native }));
+for (const native of [false, true]) test(`the space bar works in "Add to my dashboard"${native ? ' in the Home Assistant dialog' : ''}`, { skip, timeout: 60000 }, () => withCard({}, async x => {
+  const open = () => x.page.locator('[data-ha-tools-placement]').count();
+  await x.hold('[data-device-dashboard-footer] button', 'Space'); assert.equal(await open(), 1, 'held: stays open');
+  await x.page.locator('[data-ha-tools-placement] [data-cancel]').first().focus(); await x.page.keyboard.press('Space'); await x.page.waitForTimeout(150); assert.equal(await open(), 0, 'Cancel closes it');
+}, { native }));
 test('held Enter opens the automation preview and leaves it open', { skip, timeout: 60000 }, () => withCard({}, async x => { await x.hold('.background-alerts-generate'); assert.equal(await x.dialog(), true); }));
 test('held Enter opens "Add to my dashboard" and leaves it open', { skip, timeout: 60000 }, () => withCard({}, async x => { await x.hold('[data-device-dashboard-footer] button'); assert.equal(await x.dialog(), true); }));
 test('held Enter leaves "Add to my dashboard" open in the Home Assistant dialog', { skip, timeout: 60000 }, () => withCard({}, async x => {

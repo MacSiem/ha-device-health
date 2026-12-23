@@ -607,9 +607,8 @@ function dhPressOnce(target) {
   // card must not press the button that has the focus in the window it opened.
   target.addEventListener('keyup', event => {
     const node = event.composedPath()[0];
-    if (event.key !== ' ') return;
-    if (dhSpaceDown !== node && node?.closest?.('button,summary')) event.preventDefault();
-    dhSpaceDown = null;
+    // The window and the card in it both check this, so it is kept until the next press.
+    if (event.key === ' ' && dhSpaceDown !== node && node?.closest?.('button,summary')) event.preventDefault();
   }, true);
   const second = event => {
     const last = dhLastPress;
