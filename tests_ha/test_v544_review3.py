@@ -31,16 +31,24 @@ LOW_HALL, LOW_GATE = "low_battery:sensor.hall_battery", "low_battery:sensor.gate
 ORDERS = ["a_silent", "z_silent"]
 
 
-async def _work():
-    """Let everything run that does not wait for the clock."""
-    for _ in range(25):
+def _saving():
+    """Our own checks and answers of phones still being saved; the disk takes real time."""
+    names = {f"{DOMAIN}_notifications", f"{DOMAIN}_notify_result"}
+    return any(task.get_name() in names for task in asyncio.all_tasks() if not task.done())
+
+
+async def _work(busy=_saving):
+    """Let everything run that does not wait for the clock; a slow disk gets up to a few seconds."""
+    for step in range(600):
+        if step >= 25 and not busy():
+            return
         await asyncio.get_running_loop().run_in_executor(None, time.sleep, 0.005)
 
 
 async def _done(coroutine):
     """The call must end by itself, without the clock moving."""
     task = asyncio.create_task(coroutine)
-    await _work()
+    await _work(lambda: not task.done() or _saving())
     if not task.done():
         task.cancel()
         pytest.fail("still waiting for the phone")
@@ -232,12 +240,12 @@ async def test_a_phone_that_answers_while_a_check_saves_is_not_called_again(star
         with patch.object(notifier.store, "async_save", save):
             run.level("sensor.porch_battery", "90")
             check = asyncio.create_task(notifier.async_evaluate())
-            await _work()
+            await _work(lambda: not held)
             assert held and not check.done()
             answer.set()
             await _work()
             gate.set()
-            await _work()
+            await _work(lambda: not check.done() or _saving())
             assert check.done()
             await check
         assert len(calls) == 1 and memory()["pending"] == {}
