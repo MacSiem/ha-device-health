@@ -656,3 +656,16 @@ def test_the_repair_names_the_button_of_the_card():
     for language, label in (("en", "Feature access"), ("pl", "Dostęp do funkcji")):
         text = json.loads((component / f"translations/{language}.json").read_text(encoding="utf-8"))["issues"]
         assert f"**{label}**" in text["damaged_access_settings"]["description"] and f"'{label}'" in card
+
+
+async def test_a_failed_card_clean_up_does_not_lose_the_settings(access):
+    """Removal keeps the access settings also when the record of the card resource cannot be deleted."""
+    async def fail(*_args):
+        raise OSError("read-only")
+
+    async with access() as item:
+        await item.data["store"].async_save({"policy": OLD, "revision": 7})
+        with patch("custom_components.ha_device_health.frontend.async_remove_ownership_if_empty", fail):
+            assert await item.hass.config_entries.async_remove(item.entry_id)
+        copy = json.loads((item.folder / f"{DOMAIN}.recovery").read_text())["data"]["access"]
+        assert copy == {"policy": OLD, "revision": 7}

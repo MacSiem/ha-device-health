@@ -232,7 +232,10 @@ async def async_remove_entry(hass, entry):
         await frontend.async_remove_card_resources(hass)
     except Exception:
         _LOGGER.warning("Device Health resource could not be handed back", exc_info=True)
-    await frontend.async_remove_ownership_if_empty(hass)
+    try:
+        await frontend.async_remove_ownership_if_empty(hass)
+    except Exception:  # noqa: BLE001 - the steps below must still run
+        _LOGGER.warning("Device Health resource record could not be deleted", exc_info=True)
     notifications.async_withdraw(hass)
     # Keep the administrator's settings as a recovery source: adding Device
     # Health again restores feature access; notification settings and what was
