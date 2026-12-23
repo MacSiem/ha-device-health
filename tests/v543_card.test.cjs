@@ -107,7 +107,7 @@ for (const source of SOURCES) {
       assert.ok(x.calls.indexOf(x.of('ha_device_health/notifications/set')[1]) < x.calls.indexOf(x.of('ha_device_health/notifications/test')[0]));
       assert.equal(x.q('.dh-notify-test').textContent, 'Save and send a test');
       assert.match(x.q('.dh-notify-note').textContent, /saves the settings above first/);
-      assert.equal(x.q('.dh-notify-status').textContent, 'Saved. Sent: persistent_notification, notify.mobile_app_phone. Skipped (service missing): notify.mobile_app_old.');
+      assert.equal(x.q('.dh-notify-status').textContent, 'Saved. Sent: notification in Home Assistant, notify.mobile_app_phone. Skipped (service missing): notify.mobile_app_old.');
       x.q('.dh-notify-close').click();
       await flush();
       assert.equal(x.q('.dh-notify-save'), null);

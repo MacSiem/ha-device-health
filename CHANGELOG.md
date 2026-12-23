@@ -47,6 +47,11 @@
 - An area set in the card that no longer exists is named in every card size, with where to change it. Before, the card showed 0 devices under "All areas".
 - Long names without spaces no longer widen the page in **Network**, the alert history, the area breakdown and the area list.
 - An answer from Home Assistant no longer moves keyboard focus into the card when you are already typing elsewhere, and the **Feature access** buttons are off while their request runs.
+- Half-width buttons and tiles show the whole status, on two lines when it does not fit, for example "No problems found" on a phone.
+- A card whose device list failed to load reads it again as soon as access opens again. Before, it could stay on "Loading…" until the next update of Home Assistant.
+- The YAML preview of the automations is high enough to read. Before, it showed two lines.
+- The result of the notification test says "notification in Home Assistant" instead of "persistent_notification", and the **Feature access** buttons, the battery counts and the support link in the sidebar panel have space around them.
+- Polish: the battery counts say "Na poziomie progu lub poniżej".
 - Polish: the messages name the reload command as Home Assistant does, "Wczytaj ponownie".
 - The README says correctly what stays after removing the integration and how to delete it.
 - If setting up Device Health fails partway, it no longer leaves unfinished entities or a card resource behind.

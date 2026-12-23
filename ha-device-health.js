@@ -551,8 +551,9 @@ pre {
 `;
 // Card-owned support footer. Never mutates document or foreign cards.
 const _LOCAL_INTRO_KEY = 'ha-intro-dismissed-ha-device-health';
-function _renderLocalSupport(t) { return ''
-  + '<div class="donate-section" data-source="own-card" style="margin:8px 0 0;padding:4px 0;background:none;border:0;box-shadow:none;min-height:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex-direction:row;justify-content:flex-start;text-align:left;">'
+// A sidebar panel has no card around it, so there the row keeps its own distance from the edge.
+function _renderLocalSupport(t, panel = false) { return ''
+  + '<div class="donate-section" data-source="own-card" style="margin:8px 0 0;padding:4px ' + (panel ? '16px' : '0') + ';background:none;border:0;box-shadow:none;min-height:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex-direction:row;justify-content:flex-start;text-align:left;">'
   + '  <a href="https://buymeacoffee.com/macsiem" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--secondary-text-color,#64748b);font-weight:400;text-decoration:underline;">' + _esc(t('optionalSupport')) + '</a><button type="button" class="support-dismiss" aria-label="' + _esc(t('dismissSupport')) + '" style="margin-left:auto;padding:2px 6px;min-height:0;line-height:1;border:0;background:none;color:var(--secondary-text-color,#64748b);cursor:pointer">×</button>'
   + '</div>'; }
 const _LOCAL_SUPPORT_KEY = 'ha-device-health-support-dismissed';
@@ -2374,7 +2375,9 @@ function dhLatestUpdate(states) {
 // error backgrounds itself.
 // 5.4.1: the small surface uses the dashboard font, like Bubble Card's button.
 const DH_SMALL_CSS = `:host{display:block;block-size:100%;font-family:inherit}
-[data-dh-small]{block-size:100%}`;
+[data-dh-small]{block-size:100%}
+/* Half-width button and tile: a longer value takes a second line instead of being cut. */
+@container (max-width:239px){.hat-l[data-variant=button] .hat-l-line,.hat-l[data-variant=tile] .hat-l-line{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;line-height:16px}}`;
 
 // HA_PANEL_TOOLBAR_START
 // HA Tools panel toolbar 1.0.0: self-contained, no dependencies; copy as is.
@@ -2743,7 +2746,7 @@ class HADeviceHealth extends HTMLElement {
         introStep3: "W tabeli Urządzenia odczytuj model i ostatnią zmianę stanu każdego urządzenia.",
         dismissIntro: "Zamknij instrukcję",
         optionalSupport: "Dobrowolne wsparcie HA Tools",
-        dismissSupport: "Ukryj link wsparcia",
+        dismissSupport: "Ukryj link do wsparcia",
         show: "Pokaż",
         elapsedDays: "dni",
         elapsedHours: "godz.",
@@ -3195,6 +3198,7 @@ class HADeviceHealth extends HTMLElement {
     clearTimeout(this._registryRetryTimer); this._registryRetryTimer = null;
     this._accessError = '';
     this._registryFailed = false;
+    this._registryRetryAt = 0; // Its timer is gone: the next read must not wait for an update of Home Assistant.
     if (unsubscribe && this._accessUnsubscribe) this._accessUnsubscribe();
     if (unsubscribe) this._accessUnsubscribe = null;
     if (unsubscribe) this._stopAccessPolling();
@@ -3294,7 +3298,7 @@ class HADeviceHealth extends HTMLElement {
       const id = `${feature}-${operation}`;
       return `<div class="access-rule"><label>${names[feature]} · ${names[operation]} <select data-access-rule="${id}">${['inherit','household','admin','selected_users'].map(mode=>`<option value="${mode}" ${rule.mode === mode ? 'selected' : ''}>${names[mode]}</option>`).join('')}</select></label>${this._renderAccessUsers(id, rule.user_ids || [], rule.mode !== 'selected_users')}</div>`;
     })).join('');
-    return `<section class="access-policy"><h3>${pl ? 'Dostęp do funkcji' : 'Feature access'}</h3><p>${pl ? 'Ograniczenia działają w ramach uprawnień Home Assistant.' : 'Restrictions apply within Home Assistant permissions.'}</p><div class="access-policy-rows">${rows}</div>${this._accessPolicyError ? `<p role="alert">${_esc(this._accessPolicyError)}</p>` : ''}<button type="button" class="access-save"${this._accessSaving ? ' disabled' : ''}>${pl ? 'Zapisz' : 'Save'}</button><button type="button" class="access-cancel">${pl ? 'Anuluj' : 'Cancel'}</button></section>`;
+    return `<section class="access-policy"><h3>${pl ? 'Dostęp do funkcji' : 'Feature access'}</h3><p>${pl ? 'Ograniczenia działają w ramach uprawnień Home Assistant.' : 'Restrictions apply within Home Assistant permissions.'}</p><div class="access-policy-rows">${rows}</div>${this._accessPolicyError ? `<p role="alert">${_esc(this._accessPolicyError)}</p>` : ''}<div class="access-actions"><button type="button" class="access-save"${this._accessSaving ? ' disabled' : ''}>${pl ? 'Zapisz' : 'Save'}</button><button type="button" class="access-cancel">${pl ? 'Anuluj' : 'Cancel'}</button></div></section>`;
   }
 
   // 5.4.3: "Selected users" are chosen by name from the Home Assistant users
@@ -3413,7 +3417,7 @@ class HADeviceHealth extends HTMLElement {
         : 'The saved feature access settings are damaged, so access is closed. Open “Feature access” below, check the rules and save them again.')
       : (pl ? 'Ustawienia dostępu są uszkodzone. Poproś administratora o ich naprawę.' : 'The access settings are damaged. Ask an administrator to repair them.');
     if (this._accessMode === 'error' && this._accessError !== 'unauthorized') return pl ? 'Nie udało się sprawdzić dostępu. Karta sama spróbuje ponownie.' : 'Access could not be checked. The card tries again by itself.';
-    return pl ? 'Dostęp do diagnostyki jest niedostępny.' : 'Diagnostics access is unavailable.';
+    return pl ? 'Brak dostępu do diagnostyki.' : 'Diagnostics access is unavailable.';
   }
 
   _renderAccessOnly() {
@@ -4806,14 +4810,14 @@ class HADeviceHealth extends HTMLElement {
       open:'Ustawienia powiadomień', adminOnly:'Tylko administrator może zmieniać powiadomienia.', noIntegration:'Powiadomienia wymagają integracji Device Health (w menu Ustawienia → Urządzenia oraz usługi).',
       offline:'Urządzenie offline dłużej niż 60 minut', low_battery:'Niska bateria', persistent:'Powiadomienie w Home Assistant', phones:'Telefony i inne usługi notify', noPhones:'Brak usług notify. Zainstaluj aplikację Home Assistant na telefonie, aby wysyłać na telefon.',
       missing:'nie znaleziono, będzie pominięta', save:'Zapisz', test:'Zapisz i wyślij test', testNote:'Test najpierw zapisuje ustawienia powyżej, potem wysyła na wybrane kanały.', close:'Zamknij', saved:'Zapisano.', loadFailed:'Nie udało się odczytać ustawień powiadomień. Spróbuj ponownie.', saveFailed:'Nie zapisano ustawień. Sprawdź uprawnienia i spróbuj ponownie.', notSaved:'Nie zapisano ustawień, nadal działają poprzednie. Sprawdź wolne miejsce na dysku i log Home Assistanta, a potem zapisz ponownie.', notConfirmed:'Nie potwierdzono zapisu. Jeśli dysk dokończy zapis, nowe ustawienia zaczną działać po następnej kontroli.',
-      testSent:'Wysłano: {delivered}.', testSkipped:'Pominięto (brak usługi): {skipped}.', testFailed:'Nie udało się wysłać: {failed}.', testNone:'Nic nie wysłano: włącz co najmniej jeden kanał.', testError:'Zapisano, ale nie udało się wysłać testu. Spróbuj ponownie.',
+      persistentSent:'powiadomienie w Home Assistant', testSent:'Wysłano: {delivered}.', testSkipped:'Pominięto (brak usługi): {skipped}.', testFailed:'Nie udało się wysłać: {failed}.', testNone:'Nic nie wysłano: włącz co najmniej jeden kanał.', testError:'Zapisano, ale nie udało się wysłać testu. Spróbuj ponownie.',
       everyone:'Powiadomienie w Home Assistant z nazwami urządzeń widzi każdy użytkownik Home Assistant, także ten bez dostępu do diagnostyki w tej karcie.', busy:'Trwa…'
     } : {
       title:'Problem notifications', intro:'Device Health sends one Home Assistant notification when a device is offline for more than 60 minutes or has a low battery (threshold from the integration options). The notification is removed when everything is fine again.',
       open:'Notification settings', adminOnly:'Only an administrator can change notifications.', noIntegration:'Notifications need the Device Health integration (Settings → Devices & services).',
       offline:'Device offline for more than 60 minutes', low_battery:'Low battery', persistent:'Notification in Home Assistant', phones:'Phones and other notify services', noPhones:'No notify services. Install the Home Assistant app on a phone to send notifications to it.',
       missing:'not found, will be skipped', save:'Save', test:'Save and send a test', testNote:'The test saves the settings above first, then sends to the chosen channels.', close:'Close', saved:'Saved.', loadFailed:'Could not read the notification settings. Try again.', saveFailed:'Settings were not saved. Check permissions and try again.', notSaved:'Settings were not saved, the previous ones still apply. Check the free disk space and the Home Assistant log, then save again.', notConfirmed:'The save is not confirmed. If the disk still finishes it, the new settings apply after the next check.',
-      testSent:'Sent: {delivered}.', testSkipped:'Skipped (service missing): {skipped}.', testFailed:'Could not send: {failed}.', testNone:'Nothing was sent: turn on at least one channel.', testError:'Saved, but the test could not be sent. Try again.',
+      persistentSent:'notification in Home Assistant', testSent:'Sent: {delivered}.', testSkipped:'Skipped (service missing): {skipped}.', testFailed:'Could not send: {failed}.', testNone:'Nothing was sent: turn on at least one channel.', testError:'Saved, but the test could not be sent. Try again.',
       everyone:'Every Home Assistant user can see the notification in Home Assistant with the device names, also without diagnostics access in this card.', busy:'Working…'
     };
     return text[key];
@@ -4891,7 +4895,7 @@ class HADeviceHealth extends HTMLElement {
         if (epoch !== this._accessEpoch) return;
         const parts = [this._nt('saved')];
         const labels = {delivered:'testSent', skipped:'testSkipped', failed:'testFailed'};
-        for (const [key, label] of Object.entries(labels)) if (Array.isArray(result?.[key]) && result[key].length) parts.push(this._nt(label).replace('{' + key + '}', result[key].join(', ')));
+        for (const [key, label] of Object.entries(labels)) if (Array.isArray(result?.[key]) && result[key].length) parts.push(this._nt(label).replace('{' + key + '}', result[key].map(name => name === 'persistent_notification' ? this._nt('persistentSent') : name).join(', ')));
         this._notifyStatus = parts.length > 1 ? parts.join(' ') : `${parts[0]} ${this._nt('testNone')}`;
       }
     } catch (error) {
@@ -6281,7 +6285,7 @@ class HADeviceHealth extends HTMLElement {
           <div class="stats">
             ${this._t('batteryHealthSummary')}: ${this._registryIdentityUnknown() ? '—' : dhCount(batteryNeedingAttention, this._lang === 'pl', this._lang === 'pl' ? {one:'urządzenie wymaga uwagi', few:'urządzenia wymagają uwagi', many:'urządzeń wymaga uwagi', other:'urządzenia wymaga uwagi'} : {one:'device needs attention', other:'devices need attention'})}
           </div>
-          <section class="battery-distribution" aria-label="${this._lang==='pl'?'Rozkład zmierzonych baterii':'Measured battery distribution'}"><h4>${this._lang==='pl'?'Rozkład zmierzonych baterii':'Measured battery distribution'}</h4><p>${this._lang==='pl'?'Tylko prawidłowe pomiary procentowe; brak pomiaru nie jest zerem.':'Valid percentage readings only; missing measurements are not zero.'}</p>${batteries.length ? `<div>${this._lang==='pl'?'Poniżej lub równo progowi':'At or below threshold'} ${_esc(dhPercent(this._hass, this._lowBattery(), 1))}: ${batteries.filter(b=>b.level<=this._lowBattery()).length}</div><div>${this._lang==='pl'?'Powyżej progu':'Above threshold'}: ${batteries.filter(b=>b.level>this._lowBattery()).length}</div>` : `<p>${this._lang==='pl'?'Brak pomiarów.':'No measurements.'}</p>`}</section>
+          <section class="battery-distribution" aria-label="${this._lang==='pl'?'Rozkład zmierzonych baterii':'Measured battery distribution'}"><h4>${this._lang==='pl'?'Rozkład zmierzonych baterii':'Measured battery distribution'}</h4><p>${this._lang==='pl'?'Tylko prawidłowe pomiary procentowe; brak pomiaru nie jest zerem.':'Valid percentage readings only; missing measurements are not zero.'}</p>${batteries.length ? `<div>${this._lang==='pl'?'Na poziomie progu lub poniżej':'At or below threshold'} (${_esc(dhPercent(this._hass, this._lowBattery(), 1))}): ${batteries.filter(b=>b.level<=this._lowBattery()).length}</div><div>${this._lang==='pl'?'Powyżej progu':'Above threshold'}: ${batteries.filter(b=>b.level>this._lowBattery()).length}</div>` : `<p>${this._lang==='pl'?'Brak pomiarów.':'No measurements.'}</p>`}</section>
           <div class="battery-grid">
             ${paginatedBatteries
               .map(
@@ -6531,7 +6535,8 @@ class HADeviceHealth extends HTMLElement {
 /* end dh-notify styles */
 .access-policy-rows { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr)); gap:12px; }
 .access-policy label { display:grid; gap:4px; } .access-policy button,.access-policy select,.access-policy textarea,.access-manage { min-height:44px; font:inherit; }
-.access-policy textarea { width:100%; box-sizing:border-box; }
+.access-policy textarea { width:100%; box-sizing:border-box; } .access-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.battery-distribution { margin-bottom:14px; }
 /* dh-access-users styles */
 .access-rule { display:grid; gap:4px; align-content:start; }
 .access-users { margin:0; padding:4px 8px; border:1px solid var(--divider-color,#ddd); border-radius:8px; }
@@ -6707,7 +6712,7 @@ ${_FAMILY_RECORD_CSS}
   [data-device-dashboard-footer] label,[data-device-dashboard-footer] select,[data-device-dashboard-footer] button{min-width:0;max-width:100%}
 }
 .coverage-timeline{height:20px;position:relative;background:repeating-linear-gradient(135deg,transparent,transparent 4px,var(--divider-color) 4px,var(--divider-color) 5px);margin:12px 0}.coverage-interval{position:absolute;height:100%;background:var(--success-color,#2e7d32)}.coverage-interval.off{background:var(--error-color,#b91c1c);height:50%;bottom:0}.device-area{display:block;color:var(--secondary-text-color);font-size:12px}.area-breakdown{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.area-breakdown>div{border:1px solid var(--divider-color);border-radius:8px;padding:8px}.area-control{display:flex;align-items:center;gap:8px;margin:12px}.simple-close{margin-inline-start:12px;min-height:44px} :host{color-scheme:light} :host(.bento-dark){color-scheme:dark} @media(max-width:500px){.intro-steps{display:none}} input,select,textarea{accent-color:var(--primary-color);background-color:var(--card-background-color);color:var(--primary-text-color)}
-</style>${this._config.show_help === false ? '' : _renderLocalIntro(key => this._t(key))}${html}${this._hass?.user?.is_admin && this._config?.show_support !== false && !_localSupportDismissed() ? _renderLocalSupport(key => this._t(key)) : ''}`;
+</style>${this._config.show_help === false ? '' : _renderLocalIntro(key => this._t(key))}${html}${this._hass?.user?.is_admin && this._config?.show_support !== false && !_localSupportDismissed() ? _renderLocalSupport(key => this._t(key), this._isPanelMode()) : ''}`;
     // 5.4.1: a full render that would write the same markup leaves the DOM,
     // the open controls and the <style> element alone.
     if (this._domBuilt && !oldDialog && !dialogHtml && markup === this._lastFullHtml && this.shadowRoot.querySelector('.dh-tab-region')) return;

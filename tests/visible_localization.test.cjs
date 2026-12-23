@@ -48,7 +48,7 @@ test('ordinary Polish locale translates first-run and support labels without los
   assert.doesNotMatch(card.shadowRoot.querySelector('.intro-steps').textContent,/List devices|Filter by|Click device/);
   assert.equal(card.shadowRoot.querySelector('.intro-dismiss').getAttribute('aria-label'),'Zamknij instrukcję');
   assert.match(card.shadowRoot.querySelector('.donate-section a').textContent,/Dobrowolne wsparcie/);
-  assert.equal(card.shadowRoot.querySelector('.support-dismiss').getAttribute('aria-label'),'Ukryj link wsparcia');
+  assert.equal(card.shadowRoot.querySelector('.support-dismiss').getAttribute('aria-label'),'Ukryj link do wsparcia');
   selection(card,'QA locale');assert.equal(calls.length,0);
   card.hass=hass;
   assert.match(card.shadowRoot.querySelector('.intro-headline').textContent,/Device battery/);

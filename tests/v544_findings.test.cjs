@@ -384,3 +384,84 @@ test('a card taken off the page while a refresh waits still refreshes when it is
     assert.match(x.q('.dh-tab-region').textContent, /44\s?%/);
   } finally { x.close(); }
 });
+
+test('a longer value on a half-width button or tile takes a second line instead of being cut', async () => {
+  for (const variant of ['button', 'tile']) {
+    const x = await setup({ config: { variant } });
+    try {
+      const css = x.q('style').textContent, rule = css.slice(css.lastIndexOf('@container (max-width:239px)'));
+      assert.match(rule, new RegExp(`\\.hat-l\\[data-variant=${variant}\\] \\.hat-l-line`));
+      assert.match(rule, /-webkit-line-clamp:2;white-space:normal;line-height:16px/);
+    } finally { x.close(); }
+  }
+});
+
+test('Feature access: the buttons have space between them and above', async () => {
+  const x = await setup();
+  try {
+    x.q('.access-manage').click(); await flush();
+    const row = x.q('.access-save').parentElement;
+    assert.equal(row, x.q('.access-cancel').parentElement);
+    assert.equal(row.className, 'access-actions');
+    assert.match(x.root.textContent, /\.access-actions \{ display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; \}/);
+  } finally { x.close(); }
+});
+
+test('battery counts name the threshold in plain words and keep a distance from the list', async () => {
+  for (const [language, text] of [['pl', /Na poziomie progu lub poniżej \(20\s%\): 1/], ['en', /At or below threshold \(20%\): 1/]]) {
+    const x = await setup({ language });
+    try {
+      x.tab('batteries');
+      assert.match(x.q('.battery-distribution').textContent, text);
+      assert.match(x.root.textContent, /\.battery-distribution \{ margin-bottom:14px; \}/);
+    } finally { x.close(); }
+  }
+});
+
+test('the test of the notifications names the Home Assistant one in words', async () => {
+  for (const [language, text] of [['pl', 'Zapisano. Wysłano: powiadomienie w Home Assistant, notify.phone.'], ['en', 'Saved. Sent: notification in Home Assistant, notify.phone.']]) {
+    const x = await setup({ language, answers: { 'ha_device_health/notifications/set': {}, 'ha_device_health/notifications/test': { delivered: ['persistent_notification', 'notify.phone'], skipped: [], failed: [] } } });
+    try {
+      x.tab('alerts'); x.q('.dh-notify-open').click(); await flush();
+      x.q('.dh-notify-test').click(); await flush();
+      assert.equal(x.q('.dh-notify-status').textContent, text);
+    } finally { x.close(); }
+  }
+});
+
+test('the support link keeps a distance from the edge of a sidebar panel only', async () => {
+  const x = await setup({ config: { show_support: true } });
+  try {
+    assert.equal(x.q('.donate-section').style.padding, '4px 0px');
+    x.card._lovelaceConfigured = false; x.card._render();
+    assert.equal(x.q('.donate-section').style.padding, '4px 16px');
+  } finally { x.close(); }
+});
+
+// Masonry moves its cards when the number of columns changes; no update of Home Assistant has to follow.
+test('a card moved on the page finishes loading without another Home Assistant update', async () => {
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  for (const variant of ['tile', 'compact', undefined]) for (const slow of ['ha_device_health/access', 'config/device_registry/list', 'none']) for (const away of [-1, 0, 15, 60]) {
+    const values = { 'ha_device_health/access': { status: 'active', revision: 0, can_manage: true, entry_id: 'e', features: allowed, battery_threshold: 20, totals: true }, 'config/device_registry/list': DEVICES };
+    const x = await setup({ config: variant ? { variant } : {}, states: {}, answers: slow === 'none' ? {} : { [slow]: async () => { await wait(30); return values[slow]; } } });
+    try {
+      for (let i = 0; i < 3; i += 1) { const parent = x.card.parentNode; x.card.remove(); if (away >= 0) await wait(away); parent.append(x.card); await wait(i * 12); }
+      await wait(120); await flush();
+      const text = [...x.root.children].filter(node => node.localName !== 'style').map(node => node.textContent).join(' ');
+      assert.doesNotMatch(text, /Loading|Checking access/, `${variant}, slow ${slow}, away ${away}`);
+      assert.equal(x.card._registryStatus, 'ready');
+    } finally { x.close(); }
+  }
+});
+
+test('devices are read again at once when access opens again after a failed read', async () => {
+  let fail = true;
+  const x = await setup({ config: { variant: 'tile' }, states: {}, answers: { 'config/device_registry/list': () => { if (fail) throw new Error('lost'); return DEVICES; } } });
+  try {
+    assert.match(x.q('.hat-l-value').textContent, /Could not read/);
+    fail = false;
+    x.card._invalidateAccess('pending', false); x.card._render(); await x.card._refreshAccess(); await flush();
+    assert.equal(x.card._registryStatus, 'ready');
+    assert.doesNotMatch(x.q('.hat-l-value').textContent, /Loading|Could not read/);
+  } finally { x.close(); }
+});

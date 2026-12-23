@@ -287,7 +287,8 @@ box. Nothing to set up: no blueprint and no YAML.
   phones. A sensor that has not reported yet stays on the list until its first
   good reading. A notification you closed stays closed, also after a restart,
   until there is a new problem, also one found while the Home Assistant
-  notification was turned off.
+  notification was turned off. After updating to 5.4.4, one you closed earlier can
+  come back once.
 - **Who sees it.** Every Home Assistant user can see the notification in Home
   Assistant with the device names, also a household member without diagnostics
   access in the card. If that is a problem, turn off **Notification in Home
@@ -515,11 +516,14 @@ The optional integration keeps these files in the `.storage` folder of the Home
 Assistant configuration: the feature access settings (with the IDs of selected
 users) and a copy of them, the notification settings with a list of reported
 problems (device and entity IDs, no names), and a record of the dashboard resource it created.
-Removing the integration deletes only that record. The feature access settings
-(`ha_device_health.recovery`) and the notification file
-(`ha_device_health.notifications`) stay, so that adding Device Health again
-restores them. A notification or access file you put back from a backup while Home
-Assistant is running is read, not overwritten. A notification file that cannot
+Removing the integration deletes that record, unless a dashboard resource it created
+could not be removed, and the file with the feature access settings
+(`ha_device_health.<entry ID>.access`), once the copy of them
+(`ha_device_health.recovery`) is saved. If the copy cannot be saved, the file itself
+takes its place; a damaged file stays. The copy and the notification file
+(`ha_device_health.notifications`) stay, so that adding Device Health again restores them.
+A notification or access file you put back from a backup while Home Assistant is running
+is read, not overwritten. A notification file that cannot
 be used is kept next to it as `….corrupt.<time>`, and Device Health goes on with
 the settings in use or the defaults. To delete them too: remove the integration, delete the files whose
 names start with `ha_device_health.` from `.storage`, and restart Home Assistant.

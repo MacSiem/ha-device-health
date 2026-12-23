@@ -22,6 +22,8 @@ const SPOTS = [
     "letter-spacing: -0.02em;  background: linear-gradient(135deg, #6366f1, #ec4899);  -webkit-background-clip: text; background-clip: text; color: transparent;  display: flex;"],
   // Names without spaces break instead of widening the page.
   ["\n      /* A name without spaces breaks instead of widening the page. */\n      .network-item, .alert-history-item, .area-breakdown, .area-breakdown > div { min-width: 0; overflow-wrap: anywhere; }\n      :host .area-control select { flex: 0 1 auto; }", ""],
+  // Space between the buttons of the access settings and below the battery counts.
+  [" .access-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }\n.battery-distribution { margin-bottom:14px; }", ""],
   // The YAML preview has a height of its own; the 44 px rule for touch targets won over its min-height.
   ["        height: clamp(180px, 40vh, 320px);\n        resize: vertical;", "        min-height: 320px;\n        resize: vertical;"]
 ];
@@ -33,6 +35,9 @@ function contrastBack(html, name) {
   html = html.replaceAll('<div class="network-item" style="', '<div style="').replaceAll('<div class="alert-history-item" style="', '<div style="')
     .replaceAll('align-items:center;gap:8px;margin-bottom:4px;', 'align-items:center;margin-bottom:4px;')
     .replaceAll('font-weight:600;color:var(--tc);min-width:0;', 'font-weight:600;color:var(--tc);').replaceAll('font-weight:500;white-space:nowrap;">', 'font-weight:500;">');
+  // 5.4.4 texts: the threshold count and the label of the button that hides the support link.
+  html = html.replace(/<div>(?:Na poziomie progu lub poniżej|(At or below threshold)) \(([^()<]*)\): /g, (match, english, value) => `<div>${english || 'Poniżej lub równo progowi'} ${value}: `)
+    .replace('Ukryj link do wsparcia', 'Ukryj link wsparcia');
   return html
     .replace(/(class="battery-percent" style="color: |<span style="font-size:12px;color:)var\(--(success|primary|warning|error)-text\)/g, (match, start, kind) =>
       start + { success: '#10B981', primary: '#3B82F6', warning: '#F59E0B', error: '#EF4444' }[kind]);

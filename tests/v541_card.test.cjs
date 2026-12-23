@@ -470,12 +470,12 @@ test('percentages and decimals follow the Home Assistant number format (Polish: 
     const pl = text('pl', 'language');
     assert.match(pl.devices, /Dostępność: 50,0 %/);
     assert.match(pl.batteries, /10,5 %/);
-    assert.match(pl.batteries, /progowi 30 %:/);
+    assert.match(pl.batteries, /lub poniżej \(30 %\):/);
     assert.doesNotMatch(pl.devices + pl.batteries, /\d\.\d\s?%|\d%/, 'no English decimal point or missing space in Polish');
     const en = text('en', 'language');
     assert.match(en.devices, /Availability: 50\.0%/);
     assert.match(en.batteries, /10\.5%/);
-    assert.match(en.batteries, /threshold 30%:/);
+    assert.match(en.batteries, /threshold \(30%\):/);
     // The profile number format wins over the language.
     assert.match(text('en', 'decimal_comma').devices, /Availability: 50,0%/);
     assert.match(text('pl', 'comma_decimal').devices, /Dostępność: 50\.0 %/);
