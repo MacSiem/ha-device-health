@@ -18,6 +18,32 @@ def may_affect(entity_id, state):
     return _battery_candidate(entity_id, state.attributes)
 
 
+def link_value(entity_id, state):
+    """True or False for a connection reading, None when the state is not one."""
+    attrs, value = state.attributes, state.state
+    if value in ('unknown', 'unavailable'):
+        return None
+    if entity_id.startswith('binary_sensor.') and attrs.get('device_class') == 'connectivity' and value in ('on', 'off'):
+        return value != 'off'
+    if (entity_id.startswith('device_tracker.') and attrs.get('source_type') != 'gps'
+            and attrs.get('tracking_type') != 'position'
+            and (attrs.get('source_type') == 'router' or attrs.get('tracking_type') == 'connection')
+            and isinstance(value, str) and value.strip()):
+        return value != 'not_home'
+    return None
+
+
+def battery_value(entity_id, state):
+    """A valid battery level in percent, or None."""
+    if not _battery_candidate(entity_id, state.attributes):
+        return None
+    try:
+        level = float(state.state)
+    except (TypeError, ValueError):
+        return None
+    return level if math.isfinite(level) and 0 <= level <= 100 else None
+
+
 def details(devices, entries, states, threshold=20):
     """Return (connections, offline, batteries): the per-device facts behind evaluate().
 
@@ -32,29 +58,15 @@ def details(devices, entries, states, threshold=20):
     for entity_id, state in states.items():
         entry = entries.get(entity_id)
         device_id = getattr(entry, 'device_id', None)
-        attrs = state.attributes
-        value = state.state
-        if device_id in connections and value not in ('unknown', 'unavailable'):
-            link = None
-            if entity_id.startswith('binary_sensor.') and attrs.get('device_class') == 'connectivity' and value in ('on', 'off'):
-                link = value != 'off'
-            elif (entity_id.startswith('device_tracker.') and attrs.get('source_type') != 'gps'
-                  and attrs.get('tracking_type') != 'position'
-                  and (attrs.get('source_type') == 'router' or attrs.get('tracking_type') == 'connection')
-                  and isinstance(value, str) and value.strip()):
-                link = value != 'not_home'
+        if device_id in connections:
+            link = link_value(entity_id, state)
             if link is not None:
                 connections[device_id].append(link)
                 when = getattr(state, 'last_changed', None)
                 if when is not None and (changed.get(device_id) is None or when > changed[device_id]):
                     changed[device_id] = when
-        if not _battery_candidate(entity_id, attrs):
-            continue
-        try:
-            level = float(value)
-        except (TypeError, ValueError):
-            continue
-        if not math.isfinite(level) or not 0 <= level <= 100:
+        level = battery_value(entity_id, state)
+        if level is None:
             continue
         # Multiple sensors on a device describe one device. Unlinked sensors have
         # no proven physical identity and are intentionally counted individually.
@@ -62,6 +74,77 @@ def details(devices, entries, states, threshold=20):
         batteries[key] = min(level, batteries.get(key, level))
     offline = {device_id: changed.get(device_id) for device_id, links in connections.items() if links and not any(links)}
     return connections, offline, batteries
+
+
+# What is known about a remembered problem that is not measured right now (5.4.4).
+FINE = 'fine'          # A real good reading.
+UNKNOWN = 'unknown'    # No reading: missing state, unknown, unavailable. Never "fixed".
+MISSING = 'missing'    # No reading and no registration: gone only after a long wait.
+GONE = 'gone'          # The device, or the sensor that reported the problem, was removed.
+
+
+def problem_sources(items, entries, states, threshold=20):
+    """Map each current problem to the entities that report it."""
+    keys = {item.split(':', 1)[1] for item in items}
+    found = {item: [] for item in items}
+    for entity_id, state in states.items():
+        device_id = getattr(entries.get(entity_id), 'device_id', None)
+        key = device_id if device_id in keys else entity_id
+        if key not in keys:
+            continue
+        if f'offline:{key}' in found and link_value(entity_id, state) is False:
+            found[f'offline:{key}'].append(entity_id)
+        if f'low_battery:{key}' in found:
+            level = battery_value(entity_id, state)
+            if level is not None and level <= threshold:
+                found[f'low_battery:{key}'].append(entity_id)
+    return {item: sorted(value) for item, value in found.items()}
+
+
+def follow_up(item, sources, facts, devices, entries, states):
+    """FINE, UNKNOWN, MISSING or GONE for a remembered item that is not a problem now.
+
+    sources are the entities that reported it; facts is the result of details().
+    """
+    kind, key = item.split(':', 1)
+    connections, _, batteries = facts
+
+    def is_source(entity_id, state):
+        """Whether the state is, or may become again, a reading of this kind."""
+        if state is None or state.state in ('unknown', 'unavailable'):
+            return True
+        if kind == 'offline':
+            return link_value(entity_id, state) is not None
+        return _battery_candidate(entity_id, state.attributes)
+
+    if '.' in key:  # A battery sensor without a registered device.
+        entry, state = entries.get(key), states.get(key)
+        if entry is not None and (getattr(entry, 'disabled_by', None) or getattr(entry, 'device_id', None) in devices):
+            return GONE  # Turned off, or now counted as its device.
+        if state is None:
+            return UNKNOWN if entry is not None else MISSING
+        if key in batteries:
+            return FINE
+        return UNKNOWN if is_source(key, state) else GONE
+    if key not in devices:
+        return GONE
+    # Entities of a device are always registered: one that left the registry,
+    # was disabled or moved to another device cannot report again.
+    live = [entity_id for entity_id in sources
+            if entity_id in entries and not getattr(entries[entity_id], 'disabled_by', None)
+            and getattr(entries[entity_id], 'device_id', None) == key and is_source(entity_id, states.get(entity_id))]
+    if kind == 'offline':
+        if any(connections.get(key, ())):
+            return FINE
+    else:
+        # A good reading of another battery says nothing about the low one.
+        silent = [entity_id for entity_id in live
+                  if states.get(entity_id) is None or battery_value(entity_id, states[entity_id]) is None]
+        if key in batteries and not silent:
+            return FINE
+    if live:
+        return UNKNOWN
+    return GONE if sources else MISSING
 
 
 def evaluate(devices, entries, states, threshold=20):

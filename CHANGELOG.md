@@ -1,16 +1,33 @@
 # Changelog — Device Health
 
-## 5.4.4 (Unreleased)
+## 5.4.4 (2026-12-23)
 
 **Changed**
 
 - Busy systems do less work. Many changes at once are now counted together, so the totals and the problem alarm update within about 2 seconds.
 - Device history shows states in your language instead of raw values such as "unavailable", "on" or "off".
 - Small card sizes: warning and error backgrounds are a little lighter, a cut-off name shows in full when you point at it, and a household member's compact card keeps the same height as an administrator's.
+- Household members are told to ask an administrator instead of getting instructions only an administrator can follow.
+- The notification settings and the README say that every Home Assistant user can see the Home Assistant notification with the device names.
+- The automations created from the card report a battery exactly at the threshold too, and show one notification per entity instead of a growing pile. The preview says how the offline automation differs from the card. Create them again from the card to update existing ones.
+- Large installations: with 5000 entities the card spends much less time on each Home Assistant update.
 
 **Fixed**
 
 - On a Polish server, the automations created from the card send their notifications in Polish. Create them again from the card to update existing ones.
+- A problem that was already reported is not reported again after a restart when its sensor comes back late.
+- The notification no longer disappears while the problem lasts: a missing, unknown or unavailable sensor does not count as repaired. If a problem comes back within an hour, the notification in Home Assistant lists it again without a new message to phones. A removed device or sensor leaves the list.
+- The notification is removed when the integration is disabled or removed, or when the Home Assistant notification is turned off.
+- A phone that did not get the message is tried again, without repeating it to the others.
+- Device names in the Home Assistant notification are shown as typed, never as formatting or links. Battery levels are rounded as in the card.
+- With the integration added but not loaded, the card no longer opens what an administrator restricted. It says "Device Health is not loaded" and what to do.
+- Small card sizes no longer say "No diagnostics access" when access could not be read, or "Loading…" forever when the device list fails. They say "Could not read" and try again by themselves.
+- **Alerts** no longer shows an empty page when the number of alerts drops.
+- "Saved, but the test could not be sent" instead of "Settings were not saved" when only the test fails, and the button no longer stays on "Working…" when access changes meanwhile.
+- Choices in **Feature access** that are not saved yet survive a change of tab.
+- Keyboard focus stays in place after saving, changing the page or a filter, and hiding an alert.
+- An entity set in the card that does not exist is named in every card size.
+- The README says correctly what stays after removing the integration and how to delete it.
 - If setting up Device Health fails partway, it no longer leaves unfinished entities or a card resource behind.
 - Battery and signal values, status labels, the active tab and highlighted buttons have stronger contrast in the light and dark theme, so they are easy to read.
 
@@ -70,7 +87,7 @@
 - Tapping the button, tile or compact card always opens the full card in a window and never enlarges the card in place. The window shows the title once, in its header; keyboard focus stays inside it, the dashboard behind it cannot be reached, and Esc returns focus to the card you tapped.
 - The button and tile sizes match bubble buttons: 42 px circle with a 24 px icon, name and value in the dashboard font, the theme's shadow. A very narrow tile shows only the value.
 - The sidebar panel on a phone, or with the sidebar hidden, uses Home Assistant's toolbar with the menu button and the title, so the title is no longer shown twice.
-- The HACS migration notice is shown only to administrators. With the integration installed and a copy of the card still loading from outside it (for example from HACS Dashboard or a `/local` copy), it names that copy and points to **Switch the Device Health resource** in Settings → Repairs; without the integration it says that HACS installed only the card and links to the README migration steps. Each notice is in English or Polish, has a × in its corner and is closed separately, remembered in that browser.
+- The HACS migration notice is shown only to administrators. With the integration installed and a copy of the card still loading from outside it (for example from HACS Dashboard or a `/local` copy), it names that copy and points to **Switch the Device Health resource** in Settings → System → Repairs; without the integration it says that HACS installed only the card and links to the README migration steps. Each notice is in English or Polish, has a × in its corner and is closed separately, remembered in that browser.
 - Moving from the Dashboard install to the Integration has no downtime: the repair **Switch the Device Health resource** points the existing HACS resource (`/hacsfiles/ha-device-health/…` or `/local/community/ha-device-health/…`) at the integration's copy in place, so cards never lose their module, and afterwards removing the Dashboard entry in HACS deletes only its files. Other paths and YAML-managed resources are left to the administrator, an outdated `?v=` on the integration's resource is updated at start-up, and removing the integration also removes its resource.
 - Polish labels use sentence case ("Stan urządzeń", "Wszystkie urządzenia", "Szukaj urządzeń…"), the grouping button says "Group by area" / "Grupuj według obszaru", and the battery summary uses proper plural forms ("2 urządzenia wymagają uwagi", "1 device needs attention").
 - The tabs are a tab list for screen readers; the arrow keys, Home and End move between them.

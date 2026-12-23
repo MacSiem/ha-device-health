@@ -7,6 +7,16 @@ Optionally the same summary goes to phones (notify.<service>) chosen by an
 administrator. What was already reported is kept in the Store, so a restart
 does not report the same problems again. After a reload the notification
 still shown is updated (or removed) when the list differs.
+
+What happens to a reported problem (5.4.4):
+- good reading: off the list, forgotten after an hour of being fine; back within
+  that hour it is listed again without a new message to phones;
+- no reading (missing, unknown, unavailable): stays reported and listed;
+- device or its sensor removed: off the list and forgotten;
+- restart: remembered, nothing is reported again; reload: also stays shown;
+- integration disabled or removed, or this channel turned off: the notification
+  is removed; the problems stay remembered and are shown again when it is back;
+- phone not reached: tried again, only that phone.
 """
 from __future__ import annotations
 
@@ -23,7 +33,7 @@ from homeassistant.util import dt as dt_util
 
 from . import notify_model
 from .const import DOMAIN, SIGNAL
-from .model import details
+from .model import details, follow_up, problem_sources
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,6 +44,9 @@ TEST_NOTIFICATION_ID = f"{DOMAIN}_notification_test"
 DEBOUNCE_SECONDS = 30
 # Offline devices become due without a state change, so check on a timer too.
 RECHECK = timedelta(minutes=5)
+# Right after a start a sensor without a registration may only be late.
+SETTLE = timedelta(hours=1)
+WITHDRAW_SECONDS = 10
 
 
 def notification_store(hass):
@@ -45,33 +58,43 @@ def _device_name(device):
     return getattr(device, "name_by_user", None) or getattr(device, "name", None) or getattr(device, "id", "")
 
 
-@callback
-def current_problems(hass, threshold):
-    """(problems, names, levels) from the same facts as the published totals."""
-    registry = dr.async_get(hass)
-    devices = {}
-    for item in registry.devices:
-        device = registry.async_get(item) if isinstance(item, str) else item
-        if device is not None:
-            devices[device.id] = device
-    states = {state.entity_id: state for state in hass.states.async_all()}
-    entries = {item.entity_id: item for item in er.async_get(hass).entities.values()}
-    _, offline, batteries = details(devices, entries, states, threshold)
-    problems, names, levels = {}, {}, {}
-    for device_id, changed in offline.items():
-        problems[f"offline:{device_id}"] = changed
-        names[device_id] = _device_name(devices[device_id])
-    for key, level in batteries.items():
-        if level > threshold:
-            continue
-        problems[f"low_battery:{key}"] = None
-        levels[key] = level
-        if key in devices:
-            names[key] = _device_name(devices[key])
-        else:
-            state = states.get(key)
-            names[key] = (state.attributes.get("friendly_name") if state else None) or key
-    return problems, names, levels
+class Observation:
+    """What Home Assistant knows now: the problems, and the remembered ones without a problem reading."""
+
+    def __init__(self, hass, threshold, record):
+        registry = dr.async_get(hass)
+        self.devices = {}
+        for item in registry.devices:
+            device = registry.async_get(item) if isinstance(item, str) else item
+            if device is not None:
+                self.devices[device.id] = device
+        self.states = {state.entity_id: state for state in hass.states.async_all()}
+        self.entries = {item.entity_id: item for item in er.async_get(hass).entities.values()}
+        # The same facts as the published totals.
+        facts = details(self.devices, self.entries, self.states, threshold)
+        self.problems, self.levels = {}, {}
+        for device_id, changed in facts[1].items():
+            self.problems[f"offline:{device_id}"] = changed
+        for key, level in facts[2].items():
+            if level <= threshold:
+                self.problems[f"low_battery:{key}"] = None
+                self.levels[key] = level
+        self.sources = problem_sources(self.problems, self.entries, self.states, threshold) if self.problems else {}
+        self.readings = {
+            item: follow_up(item, record["sources"].get(item, []), facts, self.devices, self.entries, self.states)
+            for item in (set(record["since"]) | set(record["notified"])) - set(self.problems)
+        }
+
+    def names(self, items):
+        result = {}
+        for item in items:
+            key = item.split(":", 1)[1]
+            if key in self.devices:
+                result[key] = _device_name(self.devices[key])
+            else:
+                state = self.states.get(key)
+                result[key] = (state.attributes.get("friendly_name") if state else None) or key
+        return result
 
 
 class ProblemNotifier:
@@ -88,6 +111,10 @@ class ProblemNotifier:
         # None after a start or reload: the notification shown then (if any)
         # comes from the previous run and is compared by its text instead.
         self._shown = None
+        self._started = dt_util.utcnow()
+        self._stopped = False
+        # Last measured levels, for a battery that is listed but silent now.
+        self._levels = {}
 
     async def async_load(self):
         raw = await self.store.async_load()
@@ -101,12 +128,36 @@ class ProblemNotifier:
         async with self._lock:
             raw = await self.async_load()
             raw["settings"] = config
+            if not config["persistent"] and self._existing() is not None:
+                # The channel is off: its old list must not stay on screen.
+                self._dismiss()
+                self._shown = None
+                self._remember_hidden(raw)
             await self.store.async_save(raw)
         self.schedule()
         return config
 
+    @staticmethod
+    def _remember_hidden(raw):
+        memory = notify_model.memory(raw.get("memory"))
+        if memory["notified"]:
+            raw["memory"] = notify_model.dump_memory({**memory, "hidden": True})
+
+    async def async_withdraw(self):
+        """The integration was disabled or removed: nothing updates the notification any more."""
+        self.async_stop()
+        if self._existing() is None:
+            return
+        self._dismiss()
+        # A check may still be waiting for a phone; do not hold up Home Assistant.
+        async with asyncio.timeout(WITHDRAW_SECONDS), self._lock:
+            raw = await self.async_load()
+            self._remember_hidden(raw)
+            await self.store.async_save(raw)
+
     @callback
     def async_start(self):
+        self._stopped = False
         self._unsubs.append(async_dispatcher_connect(self.hass, SIGNAL, self.schedule))
         self._unsubs.append(async_track_time_interval(self.hass, self._interval, RECHECK))
         self.schedule()
@@ -114,6 +165,7 @@ class ProblemNotifier:
 
     @callback
     def async_stop(self):
+        self._stopped = True
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
@@ -147,44 +199,75 @@ class ProblemNotifier:
         async with self._lock:
             now = now or dt_util.utcnow()
             raw = await self.async_load()
+            if self._stopped:
+                return None  # Unloaded meanwhile; nothing may be shown any more.
             config = notify_model.settings(raw.get("settings"))
             before = notify_model.memory(raw.get("memory"))
-            problems, names, levels = current_problems(self.hass, self.threshold)
-            record, due, new_items = notify_model.plan(before, problems, now, config)
-            stored = notify_model.dump_memory(record)
-            empty = not (stored["since"] or stored["cleared"] or stored["notified"])
-            if stored != raw.get("memory") and not (empty and raw.get("memory") is None):
-                raw["memory"] = stored
-                await self.store.async_save(raw)
-            lang = notify_model.language(getattr(self.hass.config, "language", None))
-            if not due:
-                # All clear (also after a restart): remove the notification.
-                self._dismiss()
-                self._shown = None
-                return None
-            title, text = notify_model.message(due, names, levels, lang)
+            seen = Observation(self.hass, self.threshold, before)
+            record, due, new_items = notify_model.plan(
+                before, seen.problems, now, config, seen.readings, seen.sources, settled=now - self._started >= SETTLE)
+            self._levels = {key: level for key, level in {**self._levels, **seen.levels}.items()
+                            if f"low_battery:{key}" in record["notified"]}
+            self._show(record, due, seen, config, bool(new_items))
+            services = config["notify_services"] if new_items else notify_model.retry_services(record["pending"], due, now)
             if new_items:
-                delivered = await self._deliver(title, text, config, NOTIFICATION_ID)
-                self._shown = due if config["persistent"] else None
-                return delivered
-            existing = self._existing() if config["persistent"] else None
-            if existing is None:
-                # Not shown (turned off, dismissed, or gone with a restart of
-                # Home Assistant): nothing is shown again for old problems.
-                self._shown = None
-                return None
-            if self._shown is None:
-                # First check after a reload: the notification of the previous
-                # run may list problems that are fine now (for example after a
-                # lower threshold).
-                changed = (existing.get("title"), existing.get("message")) != (title, text)
-            else:
-                changed = self._shown != due
-            if changed:
-                # Same problems minus the ones that are fine again: replace quietly.
-                self._create(title, text, NOTIFICATION_ID)
-            self._shown = due
-            return None
+                # Remembered before sending, with every phone as not reached yet:
+                # a restart in the middle neither repeats nor loses the message.
+                for service in services:
+                    items = record["pending"].get(service, {"items": []})["items"]
+                    record["pending"][service] = {"items": sorted({*items, *new_items}), "failures": 0, "at": None}
+                await self._async_save_memory(raw, record)
+            delivered = None
+            if services:
+                title, text = notify_model.message(due, seen.names(due), self._levels, self._language())
+                delivered = await self._async_send_phones(title, text, services, retry=not new_items)
+                record["pending"] = notify_model.after_delivery(record["pending"], new_items, delivered, now)
+            await self._async_save_memory(raw, record)
+            return delivered
+
+    async def _async_save_memory(self, raw, record):
+        stored = notify_model.dump_memory(record)
+        if stored == raw.get("memory") or (raw.get("memory") is None and not any(stored.values())):
+            return
+        raw["memory"] = stored
+        await self.store.async_save(raw)
+
+    def _language(self):
+        return notify_model.language(getattr(self.hass.config, "language", None))
+
+    def _show(self, record, due, seen, config, new):
+        """Bring the Home Assistant notification in line with due."""
+        existing = self._existing()
+        if not due or not config["persistent"]:
+            # All clear (also after a restart), or this channel is off.
+            if existing is not None:
+                self._dismiss()
+                record["hidden"] = True
+            record["hidden"] = record["hidden"] and bool(record["notified"])
+            self._shown = None
+            return
+        title, text = notify_model.message(due, seen.names(due), self._levels, self._language(), markdown=True)
+        if new or (existing is None and record["hidden"]):
+            # New, or a reported problem that is back after Device Health itself
+            # removed the notification: phones already know about the latter.
+            write = True
+        elif existing is None:
+            # Dismissed by a user, or gone with a restart of Home Assistant:
+            # nothing is shown again for old problems.
+            self._shown = None
+            return
+        elif self._shown is None:
+            # First check after a reload: the notification of the previous
+            # run may list problems that are fine now (for example after a
+            # lower threshold).
+            write = (existing.get("title"), existing.get("message")) != (title, text)
+        else:
+            # Same problems minus the ones that are fine again: replace quietly.
+            write = self._shown != due
+        if write:
+            self._create(title, text, NOTIFICATION_ID)
+        record["hidden"] = False
+        self._shown = due
 
     def _existing(self):
         """Our notification as Home Assistant shows it now, or None."""
@@ -206,15 +289,13 @@ class ProblemNotifier:
 
         persistent_notification.async_dismiss(self.hass, NOTIFICATION_ID)
 
-    async def _deliver(self, title, text, config, notification_id):
-        """Send to every chosen channel; one failing phone never stops the others."""
+    async def _async_send_phones(self, title, text, services, *, retry=False):
+        """Send to the given notify actions; one failing phone never stops the others."""
         result = {"delivered": [], "skipped": [], "failed": []}
-        if config.get("persistent"):
-            self._create(title, text, notification_id)
-            result["delivered"].append("persistent_notification")
-        for service in config.get("notify_services") or []:
+        for service in services:
             if not self.hass.services.has_service("notify", service):
-                _LOGGER.warning("Device Health: notify.%s is not available, skipped", service)
+                if not retry:  # Checked again quietly until it exists.
+                    _LOGGER.warning("Device Health: notify.%s is not available, skipped", service)
                 result["skipped"].append(f"notify.{service}")
                 continue
             try:
@@ -227,10 +308,12 @@ class ProblemNotifier:
 
     async def async_send_test(self):
         config = await self.async_settings()
-        lang = notify_model.language(getattr(self.hass.config, "language", None))
-        text = notify_model.TEXT[lang]
+        text = notify_model.TEXT[self._language()]
         # The test always shows in Home Assistant, even with that channel off.
-        return await self._deliver(text["test_title"], text["test"], {**config, "persistent": True}, TEST_NOTIFICATION_ID)
+        self._create(text["test_title"], text["test"], TEST_NOTIFICATION_ID)
+        result = await self._async_send_phones(text["test_title"], text["test"], config["notify_services"])
+        result["delivered"].insert(0, "persistent_notification")
+        return result
 
 
 def notify_services(hass):
@@ -245,3 +328,8 @@ async def async_setup_notifications(hass, threshold):
     if not await async_setup_component(hass, "persistent_notification", {}):
         _LOGGER.warning("Device Health notifications in Home Assistant are not available")
     return ProblemNotifier(hass, threshold)
+
+
+async def async_withdraw(hass):
+    """The integration was removed: take its notification down, keep what was reported."""
+    await ProblemNotifier(hass, 0).async_withdraw()

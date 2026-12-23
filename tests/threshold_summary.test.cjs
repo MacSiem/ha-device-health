@@ -35,7 +35,7 @@ test('generated background thresholds preserve an explicitly configured zero',()
   card.setConfig({battery_warning:0,offline_alert_minutes:0});
   card._hass={states:{'sensor.qa_battery':battery('80'),'switch.qa_plug':{state:'on',attributes:{}}}};
   const generated=card._buildBackgroundAutomationPayloads();assert.equal(generated.errors.length,0);
-  assert.equal(generated.automations[0].payload.trigger[0].below,0);
+  assert.equal(generated.automations[0].payload.trigger[0].below,0.001);
   assert.equal(generated.automations[1].payload.trigger[0].for.minutes,0);
  }finally{dom.window.close();}
 });

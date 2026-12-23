@@ -156,7 +156,7 @@ Device Health 5.3 i nowsze wymagają Home Assistant 2025.2 lub nowszego; dla HA
 
 **Nowa instalacja.** W HACS pobierz **Device Health**. Gdy HACS pokazuje go
 jako **Integration**, uruchom Home Assistant ponownie i dodaj **Device Health**
-w Ustawienia → Urządzenia oraz usługi; konfiguracja nie zadaje pytań. (Tam,
+w menu Ustawienia → Urządzenia oraz usługi; konfiguracja nie zadaje pytań. (Tam,
 gdzie HACS pokazuje go jeszcze jako **Dashboard**, karta działa samodzielnie po
 odświeżeniu przeglądarki, a integrację można dodać później, patrz koniec
 następnej sekcji.) Integracja sama dodaje kartę do dashboardów: odśwież
@@ -245,8 +245,14 @@ any administrator request. **Feature access** and "Add to my dashboard" are hidd
 for them. Since 5.4.3 the automation generator and **Notification settings** are
 shown greyed, with the reason ("Only an administrator can …") next to them.
 
+If the integration is added but not loaded (disabled, or its setup failed), the
+card stays closed: small sizes say "Unavailable · Device Health is not loaded",
+and the full card tells an administrator what to do and a household member to ask
+an administrator. It opens again by itself when the integration is back.
+
 If you remove the integration, its settings are kept: adding Device Health again
-brings back the feature access and notification settings.
+brings back the feature access and notification settings. To delete them, see
+[Privacy and data](#privacy-and-data).
 
 ## Notifications
 
@@ -263,19 +269,32 @@ box. Nothing to set up: no blueprint and no YAML.
   card's default offline alert time, so short drops are not reported; and a
   battery at or below the **Low battery threshold** from the integration options
   (default 20 %). Both are on by default.
+- **No reading is not a repair.** While a reported device or battery is missing,
+  unknown or unavailable, it stays on the list. It leaves the list after a good
+  reading, or when the device or its sensor is removed from Home Assistant.
 - **No repeats.** A problem is reported once. A device that keeps going offline
   and back, or a battery around the threshold, is not reported again until it has
-  been fine for an hour. What was already reported is kept, so restarting Home
-  Assistant does not report the same problems again.
+  been fine for an hour. If it comes back sooner, the Home Assistant notification
+  lists it again, without a new message to phones. What was already reported is
+  kept, so restarting Home Assistant does not report the same problems again;
+  Home Assistant itself clears its notifications on a restart.
+- **Who sees it.** Every Home Assistant user can see the notification in Home
+  Assistant with the device names, also a household member without diagnostics
+  access in the card. If that is a problem, turn off **Notification in Home
+  Assistant** and choose phones instead.
 - **Phones.** An administrator opens the **Alerts** tab, **Notification settings**,
   and chooses phones or other `notify` services (for example
   `notify.mobile_app_pixel`). The same summary goes to them. A service that no
   longer exists is skipped with a warning in the log; one failing phone does not
-  stop the others.
-- **Test.** **Send test notification** sends a test through the saved channels and
-  shows what was sent, skipped or failed.
+  stop the others. A phone that did not get the message is tried again, alone:
+  after a failure three times within about an hour and a half, and as soon as a
+  missing service appears, as long as the problem lasts.
+- **Test.** **Save and send a test** saves the settings shown, sends a test through
+  them and shows what was sent, skipped or failed.
 - **Turn off.** Each problem type (offline, low battery) and the Home Assistant
-  notification itself can be turned off in the same place.
+  notification itself can be turned off in the same place. Turning off the Home
+  Assistant notification, or disabling or removing the integration, also removes
+  the notification that is shown; reloading the integration keeps it.
 
 ### Powiadomienia
 
@@ -283,8 +302,11 @@ Z integracją Device Health od razu powiadamia o problemach z urządzeniami, bez
 blueprintów i YAML. Jedno powiadomienie w Home Assistant wymienia wszystkie
 urządzenia wymagające uwagi: urządzenia offline dłużej niż 60 minut i z niską
 baterią (próg z opcji integracji, domyślnie 20 %). Powiadomienie jest zastępowane,
-a nie dublowane, i znika, gdy wszystko jest w porządku. Ten sam problem nie jest
-zgłaszany ponownie, także po restarcie. Administrator w zakładce **Alerty →
+a nie dublowane, i znika, gdy wszystko jest w porządku. Brak odczytu (encji nie
+ma, jest nieznana lub niedostępna) nie oznacza naprawy: urządzenie zostaje na
+liście. Ten sam problem nie jest zgłaszany ponownie, także po restarcie.
+Powiadomienie w Home Assistant z nazwami urządzeń widzi każdy użytkownik Home
+Assistant, także ten bez dostępu do diagnostyki w tej karcie. Administrator w zakładce **Alerty →
 Ustawienia powiadomień** może wybrać telefony (usługi `notify`), wyłączyć
 poszczególne rodzaje powiadomień i wysłać powiadomienie testowe.
 
@@ -294,8 +316,7 @@ A total is *unknown* when nothing can be measured: no device reports its
 connection (a connectivity sensor or a router-tracked device tracker) or no
 battery sensor in % exists. The entity then has the attribute **Why the value is
 unknown** with the reason and what to do. If Device Health is not loaded, the
-entities are unavailable and the card says "Device Health is not running: check
-Devices & services".
+entities are unavailable and the card says "Device Health is not loaded".
 
 ## Quick start
 
@@ -324,7 +345,11 @@ summary turns amber for low batteries and red for offline devices or critical
 batteries. The card counts only devices you can see in it; a card bound to a
 Device Health entity shows that entity's totals. A user without access to the
 diagnostics sees the published totals; when an administrator turned them off,
-the card says "Totals off · Enable in Device Health options".
+the card says "Totals off · Ask an administrator to turn them on" (an
+administrator sees "Enable in Device Health options"). If access or the device
+list could not be read, the card says "Could not read" and tries again by itself.
+If an entity set in the card, for example `tap_entity`, does not exist, the card
+names it.
 
 The default heading and visual editor follow your Home Assistant language
 (English or Polish). Set `title` to keep your own heading in either language;
@@ -379,11 +404,12 @@ The standard UI automation configuration must be available, usually through
 `automation: !include automations.yaml`. Both automation states and partial save
 or reload errors are shown in the card; review an error before retrying.
 
-The battery automation triggers when a reading crosses **below** the warning
-threshold. The offline automation watches the generated entity list for
-`unavailable` for the configured duration. These are per-entity notifications;
-the card's physical device alerts also understand connectivity sensors and
-router/connection trackers. Existing
+The battery automation triggers when a reading drops to the low battery threshold
+or below it, like the card. The offline automation counts differently from the
+card: it watches the generated entity list for `unavailable` for the configured
+duration, and does not report a connection sensor that says disconnected (`off`)
+or a tracker that is away (`not_home`); the card and the problem notifications do.
+There is one notification per entity: a new one replaces the previous one. Existing
 low readings do not by themselves trigger a newly created numeric-state automation.
 
 The generator uses one shared pair of automation IDs for the HA instance.
@@ -435,10 +461,23 @@ in this browser for the plugin; those preferences are shared across its cards
 and accounts on the same HA origin. Browser storage contains no device names,
 addresses or alert history from this implementation.
 
-The optional integration stores its feature access settings and a record of the
-dashboard resource it created in Home Assistant's private storage. Removing the
-integration deletes both; recorded history of the device total entities stays in
-Recorder until it expires or you purge it.
+The optional integration keeps these files in the `.storage` folder of the Home
+Assistant configuration: the feature access settings (with the IDs of selected
+users), the notification settings with a list of reported problems (device and
+entity IDs, no names), and a record of the dashboard resource it created.
+Removing the integration deletes only that record. The feature access settings
+(`ha_device_health.recovery`) and the notification file
+(`ha_device_health.notifications`) stay, so that adding Device Health again
+restores them. To delete them too: remove the integration, delete the files whose
+names start with `ha_device_health.` from `.storage`, and restart Home Assistant.
+Recorded history of the device total entities stays in Recorder until it expires
+or you purge it. Every Home Assistant user can read the Home Assistant
+notification, which contains device names.
+
+Po usunięciu integracji zostają ustawienia dostępu do funkcji i powiadomień oraz
+lista zgłoszonych problemów, aby wróciły po ponownym dodaniu. Aby je usunąć, usuń
+integrację, skasuj z folderu `.storage` pliki o nazwach zaczynających się od
+`ha_device_health.` i uruchom Home Assistant ponownie.
 
 Only an explicit administrator Create action saves the two native automations
 and reloads them. Their configuration contains entity IDs and thresholds in your

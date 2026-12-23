@@ -94,7 +94,7 @@ test('without the users list the IDs are typed with where Home Assistant shows t
     await flush();
     x.q('.access-manage').click(); await flush();
     assert.equal(x.q('[data-access-users="history-read"]').value, 'u-anna\nu-gone');
-    assert.match(x.q('[data-access-users-for="history-read"]').textContent, /Ustawienia → Osoby → zakładka Użytkownicy/);
+    assert.match(x.q('[data-access-users-for="history-read"]').textContent, /w menu Ustawienia → Osoby → zakładka Użytkownicy/);
   } finally { x.dom.window.close(); }
 });
 
@@ -135,7 +135,7 @@ for (const source of SOURCES) {
       };
       const note = editor => editor.shadowRoot.querySelector('.dh-threshold-note')?.textContent || null;
       let editor = await editorFor({ config: { battery_warning: 30 } });
-      assert.equal(note(editor), 'Próg z karty (30%) jest pomijany: obowiązuje próg integracji 20%, ustawiany w Ustawienia → Urządzenia oraz usługi → Device Health → Konfiguruj.');
+      assert.equal(note(editor), 'Próg z karty (30%) jest pomijany: obowiązuje próg integracji 20%, ustawiany w menu Ustawienia → Urządzenia oraz usługi → Device Health → Konfiguruj.');
       editor.setConfig({ type: 'custom:ha-device-health', battery_warning: 20 });
       assert.equal(note(editor), null, 'the same value: nothing to say');
       editor.setConfig({ type: 'custom:ha-device-health', battery_warning: 45 });

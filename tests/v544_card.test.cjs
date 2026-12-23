@@ -57,7 +57,7 @@ for (const source of SOURCES) {
   });
 
   test(`${source}: generated automations notify in the server's language and keep their names`, () => {
-    for (const [serverLanguage, words] of [['pl', [/niska bateria/, /poniżej 20%/, /urządzenie niedostępne/, /niedostępne od 60 min/]], ['en', [/battery alert/, /below 20%/, /offline alert/, /unavailable for 60 minutes/]]]) {
+    for (const [serverLanguage, words] of [['pl', [/niska bateria/, /20% lub mniej/, /urządzenie niedostępne/, /niedostępne od 60 min/]], ['en', [/battery alert/, /at or below 20%/, /offline alert/, /unavailable for 60 minutes/]]]) {
       const { dom, card } = make(source, { language: serverLanguage === 'pl' ? 'en' : 'pl', serverLanguage });
       try {
         const [battery, offline] = card._buildBackgroundAutomationPayloads().automations.map(item => item.payload);

@@ -28,8 +28,11 @@ def minutes(value):
     return T0 + timedelta(minutes=value)
 
 
-def run(record, problems, now, config=None):
-    return notify.plan(record, problems, now, config or notify.settings(None))
+def run(record, problems, now, config=None, readings=None):
+    """Without readings every remembered item that is not a problem has a good reading."""
+    if readings is None:
+        readings = {item: notify.FINE for item in {*record["since"], *record["notified"]}}
+    return notify.plan(record, problems, now, config or notify.settings(None), readings)
 
 
 class SettingsTest(unittest.TestCase):
@@ -49,8 +52,13 @@ class SettingsTest(unittest.TestCase):
 
     def test_damaged_memory_reads_as_empty(self):
         self.assertEqual(notify.memory({"since": {"a": "not a time"}, "notified": "x"}),
-                         {"since": {}, "cleared": {}, "notified": []})
-        record = {"since": {"offline:d": T0}, "cleared": {}, "notified": ["offline:d"]}
+                         {"since": {}, "cleared": {}, "missing": {}, "notified": [], "sources": {}, "pending": {}, "hidden": False})
+        self.assertEqual(notify.memory({"sources": [], "pending": {"a": 1, "b": {"items": "x"}}, "hidden": 1, "missing": 4}),
+                         notify.memory(None))
+        record = {"since": {"offline:d": T0}, "cleared": {}, "missing": {"offline:e": T0}, "notified": ["offline:d"],
+                  "sources": {"offline:d": ["binary_sensor.d"]}, "hidden": True,
+                  "pending": {"phone": {"items": ["offline:d"], "failures": 1, "at": minutes(5)},
+                              "late": {"items": ["offline:d"], "failures": 0, "at": None}}}
         self.assertEqual(notify.memory(json.loads(json.dumps(notify.dump_memory(record)))), record)
 
 
@@ -129,7 +137,7 @@ class MessageTest(unittest.TestCase):
         names, levels = {"d": "Czujnik drzwi", "e": "Brama"}, {"d": 12.5}
         title, text = notify.message(items, names, levels, "pl")
         self.assertEqual(title, "Device Health: urządzenia wymagające uwagi (2)")
-        self.assertIn("- Czujnik drzwi: niska bateria (12.5%)", text)
+        self.assertIn("- Czujnik drzwi: niska bateria (12,5\u00a0%)", text)
         self.assertIn("- Brama: offline", text)
         self.assertIn("zniknie", text)
         title, text = notify.message(items, names, levels, "en")

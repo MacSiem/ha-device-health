@@ -35,7 +35,10 @@ async def access_snapshot(hass, connection):
     user = await actor(hass, connection)
     entries = hass.data[DOMAIN]
     if not entries:
-        return {'status': 'absent', 'revision': None, 'features': {}, 'can_manage': user.is_admin}
+        # Added but not running (failed setup, disabled, reloading): the saved
+        # restrictions are not known now, so this must not read as "no integration".
+        added = hass.config_entries.async_entries(DOMAIN, include_ignore=False)
+        return {'status': 'not_loaded' if added else 'absent', 'revision': None, 'features': {}, 'can_manage': user.is_admin}
     if len(entries) != 1:
         raise ValueError('ambiguous_entries')
     entry_id, data = next(iter(entries.items()))
@@ -44,7 +47,7 @@ async def access_snapshot(hass, connection):
         policy = await read_policy(data)
         user = await actor(hass, connection)
         if hass.data[DOMAIN].get(entry_id) is not data:
-            raise PermissionError('entry_unloaded')
+            raise LookupError('not_loaded')
         features = effective_feature_capabilities(policy['policy'], user_id=user.id,
             is_active=user.is_active, is_admin=user.is_admin)
         for ops in features.values():
@@ -67,8 +70,13 @@ async def access_snapshot(hass, connection):
 async def access(hass, connection, msg):
     try:
         connection.send_result(msg['id'], await access_snapshot(hass, connection))
-    except (PermissionError, ValueError, KeyError):
-        connection.send_error(msg['id'], 'unauthorized', 'Access denied or invalid configuration')
+    except PermissionError:
+        connection.send_error(msg['id'], 'unauthorized', 'Access denied')
+    except LookupError:
+        connection.send_error(msg['id'], 'not_loaded', 'Device Health is not loaded')
+    except ValueError:
+        # Access stays closed; the card can say why.
+        connection.send_error(msg['id'], 'invalid_policy', 'The saved access settings are damaged')
 
 @websocket_api.websocket_command({vol.Required('type'): f'{DOMAIN}/access/subscribe'})
 @websocket_api.async_response

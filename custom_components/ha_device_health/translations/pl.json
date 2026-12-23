@@ -80,7 +80,7 @@
     "step": {
       "init": {
         "title": "Ustawienia Device Health",
-        "description": "Device Health publikuje swoje sumy jako encje Home Assistant, które możesz użyć we własnych przyciskach i automatyzacjach: Problem, Urządzenia offline, Urządzenia z niską baterią, Urządzenia z problemami, Ostatnie odświeżenie i przycisk Odśwież teraz. Zawierają tylko liczby, nigdy nazw urządzeń. Każdy, kto widzi te encje, widzi sumy dla wszystkich urządzeń. Recorder może zapisywać ich stany i statystyki. Wyłączenie usuwa bieżące stany encji; zapisane dane zostają, dopóki nie usunie ich Recorder. Karta zawsze respektuje uprawnienia do źródeł.",
+        "description": "Device Health publikuje swoje sumy jako encje Home Assistant, których możesz użyć we własnych przyciskach i automatyzacjach: Problem, Urządzenia offline, Urządzenia z niską baterią, Urządzenia z problemami, Ostatnie odświeżenie i przycisk Odśwież teraz. Zawierają tylko liczby, nigdy nazw urządzeń. Każdy, kto widzi te encje, widzi sumy dla wszystkich urządzeń. Recorder może zapisywać ich stany i statystyki. Wyłączenie usuwa bieżące stany encji; zapisane dane zostają, dopóki nie usunie ich Recorder. Karta zawsze respektuje uprawnienia do źródeł.",
         "data": {
           "global_aggregates": "Publikuj sumy urządzeń jako encje",
           "battery_threshold": "Próg niskiej baterii"
@@ -95,12 +95,12 @@
   "services": {
     "refresh": {
       "name": "Odśwież",
-      "description": "Przelicza teraz sumy Device Health i zwraca liczniki (urządzenia offline, niskie baterie, urządzenia z problemami). Tylko administratorzy. Encje są aktualizowane, gdy globalne agregaty są publikowane."
+      "description": "Przelicza teraz sumy Device Health i zwraca liczniki (urządzenia offline, niskie baterie, urządzenia z problemami). Tylko administratorzy. Encje są aktualizowane, gdy włączona jest opcja „Publikuj sumy urządzeń jako encje”."
     }
   },
   "exceptions": {
     "not_loaded": {
-      "message": "Device Health nie jest skonfigurowane albo nie jest załadowane."
+      "message": "Integracja Device Health nie jest skonfigurowana albo nie jest załadowana."
     }
   }
 }

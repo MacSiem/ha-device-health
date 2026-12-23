@@ -1,4 +1,4 @@
-/* HA Tools split — ha-device-health v5.4.4 (Unreleased) — single-tool standalone repo */
+/* HA Tools split — ha-device-health v5.4.4 (2026-12-23) — single-tool standalone repo */
 (function() {
 'use strict';
 
@@ -2285,17 +2285,28 @@ function dhSummary(hass, config = {}, data = null) {
   const title = typeof config?.title === 'number' ? String(config.title) : typeof config?.title === 'string' ? config.title.trim() : '';
   const name = title || (pl ? 'Stan urządzeń' : 'Device Health');
   const model = data || dhEntitySnapshot(hass);
+  const admin = hass?.user?.is_admin === true;
+  // 5.4.4: added but not running; nothing the card could show or do.
+  if (model?.notLoaded) return {icon:'mdi:lan-disconnect', name, value:pl ? 'Niedostępna' : 'Unavailable',
+    secondary:pl ? 'Device Health nie jest załadowana' : 'Device Health is not loaded', state:'error', actions:[]};
   if (!model?.available && model?.totalsOff) {
     // Read-only explanation; only an administrator can change the option.
     return {icon:'mdi:counter', name, value:pl ? 'Sumy wyłączone' : 'Totals off',
-      secondary:pl ? 'Włącz w opcjach Device Health' : 'Enable in Device Health options', state:'idle', actions:[]};
+      secondary:admin ? (pl ? 'Włącz w opcjach Device Health' : 'Enable in Device Health options')
+        : (pl ? 'Poproś administratora o włączenie' : 'Ask an administrator to turn them on'), state:'idle', actions:[]};
   }
+  // 5.4.4: a failed read is not "no access" and does not load forever; the card tries again by itself.
+  if (!model?.available && model?.failed) return {icon:'mdi:cloud-alert-outline', name, value:pl ? 'Brak odczytu' : 'Could not read',
+    secondary:model.failed === 'damaged' ? (pl ? 'Ustawienia dostępu są uszkodzone' : 'Access settings are damaged')
+      : model.failed === 'devices' ? (pl ? 'Lista urządzeń nie odpowiada, ponawiam' : 'Device list did not load, trying again')
+      : (pl ? 'Nie sprawdzono dostępu, ponawiam' : 'Access was not checked, trying again'), state:'warn', actions:[]};
   // 5.4.3: every unknown value says why and what to do.
   if (!model?.available) {
     const value = model?.pending ? (pl ? 'Wczytywanie…' : 'Loading…') : model?.denied ? (pl ? 'Brak dostępu do diagnostyki' : 'No diagnostics access') : (pl ? 'Dane niedostępne' : 'Data unavailable');
     const secondary = model?.pending ? (pl ? 'Czytam listę urządzeń' : 'Reading the device list')
       : model?.denied ? (pl ? 'Poproś administratora o dostęp' : 'Ask an administrator for access')
-      : (pl ? 'Device Health nie działa: sprawdź Urządzenia oraz usługi' : 'Device Health is not running: check Devices & services');
+      : admin ? (pl ? 'Device Health nie działa: sprawdź Urządzenia oraz usługi' : 'Device Health is not running: check Devices & services')
+      : (pl ? 'Poproś administratora o sprawdzenie' : 'Ask an administrator to check');
     return {icon:'mdi:devices', name, value, secondary, state:'idle', actions:[]};
   }
   const {problems, offline, low} = model;
@@ -2316,6 +2327,23 @@ function dhSummary(hass, config = {}, data = null) {
   if (model.uncertain) return {icon:'mdi:devices', name, value:pl ? 'Brak wykrytych problemów' : 'No problems found', secondary:pl ? 'Część stanów nieznana' : 'Some states unknown', state:'idle', actions:[]};
   const devices = Number.isInteger(model.devices) && model.devices > 0 ? dhCount(model.devices, pl, pl ? {one:'urządzenie', few:'urządzenia', many:'urządzeń', other:'urządzenia'} : {one:'device', other:'devices'}) : '';
   return {icon:'mdi:devices', name, value:pl ? 'Brak problemów' : 'No problems', secondary:devices, state:'ok', actions:[]};
+}
+// 5.4.4: Home Assistant's latest update time. One pass per states object for all
+// cards, and only entities that changed since the last pass are parsed again.
+const _dhLatest = new WeakMap(), _dhTimes = new WeakMap();
+function dhLatestUpdate(states) {
+  if (!states || typeof states !== 'object') return null;
+  if (_dhLatest.has(states)) return _dhLatest.get(states);
+  let latest = 0;
+  for (const id in states) {
+    const state = states[id];
+    if (!state || typeof state !== 'object') continue;
+    let time = _dhTimes.get(state);
+    if (time === undefined) { time = Date.parse(state.last_updated || state.last_changed) || 0; _dhTimes.set(state, time); }
+    if (time > latest) latest = time;
+  }
+  _dhLatest.set(states, latest || null);
+  return latest || null;
 }
 // Consumer styles for the small sizes. The shared layout tints warning and
 // error backgrounds itself.
@@ -2369,6 +2397,19 @@ const createPanelToolbar = () => {
 };
 // HA_PANEL_TOOLBAR_END
 
+const DH_ACCESS_RETRY_MS = 15000, DH_REGISTRY_RETRY_MS = 30000;
+// One element across redraws: tag, id, classes and data-*, never its state.
+const _dhNodeKey = node => [node.localName, node.id, ...[...node.classList].filter(name => name !== 'active').sort(),
+  ...[...node.attributes].filter(attr => attr.name.startsWith('data-') && attr.name !== 'data-record-state')
+    .map(attr => attr.name + '=' + attr.value)].join(' ');
+// Where keyboard focus goes when its control is gone or no longer usable.
+const DH_FOCUS_NEXT = {
+  'pagination-prev':['.pagination-next'], 'pagination-next':['.pagination-prev'], 'bat-prev':['.bat-next'], 'bat-next':['.bat-prev'],
+  'net-prev':['.net-next'], 'net-next':['.net-prev'], 'alert-prev':['.alert-next', '.page-size-selector'], 'alert-next':['.alert-prev', '.page-size-selector'],
+  'alert-dismiss':['.alert-undo'], 'alert-undo':['.alert-dismiss'],
+  'dh-notify-open':['.dh-notify input'], 'dh-notify-close':['.dh-notify-open'],
+  'access-manage':['.access-policy select'], 'access-save':['.access-manage'], 'access-cancel':['.access-manage'],
+};
 class HADeviceHealth extends HTMLElement {
   constructor() {
     super();
@@ -2505,14 +2546,15 @@ class HADeviceHealth extends HTMLElement {
         previewDialog: "Generate Device Health background automations",
         previewNote: "Re-running this generator regenerates and updates the same automation ids, for example after adding devices.",
         automation: "automation",
-        batteryTriggerBefore: "Trigger: numeric_state below",
+        batteryTriggerBefore: "Trigger: battery level at or below, in %:",
         triggerOver: "over",
         batterySensorEntities: "battery sensor entities.",
-        batteryAction: "Action: persistent_notification.create with entity name and current value.",
+        batteryAction: "Action: persistent_notification.create with entity name and current value, one notification per entity.",
         offlineTriggerBefore: "Trigger: state to",
         triggerFor: "for",
         monitoredDeviceEntities: "monitored device entities.",
-        offlineAction: "Action: persistent_notification.create with entity name.",
+        offlineAction: "Action: persistent_notification.create with entity name, one notification per entity.",
+        offlineDifference: "This automation counts differently from the card: it watches every listed entity for “unavailable”. It does not report a connection sensor that says disconnected or a tracker that is away; the problem notifications do.",
         yamlPreview: "YAML preview",
         cancel: "Cancel",
         create: "Create",
@@ -2616,14 +2658,15 @@ class HADeviceHealth extends HTMLElement {
         previewDialog: "Podgląd automatyzacji Device Health",
         previewNote: "Ponowne uruchomienie generatora odtwarza i aktualizuje te same identyfikatory automatyzacji, na przykład po dodaniu urządzeń.",
         automation: "automatyzacja",
-        batteryTriggerBefore: "Wyzwalacz: numeric_state poniżej",
+        batteryTriggerBefore: "Wyzwalacz: poziom baterii równy lub niższy, w %:",
         triggerOver: "dla",
         batterySensorEntities: "encji czujników baterii.",
-        batteryAction: "Akcja: persistent_notification.create z nazwą encji i bieżącą wartością.",
+        batteryAction: "Akcja: persistent_notification.create z nazwą encji i bieżącą wartością, jedno powiadomienie na encję.",
         offlineTriggerBefore: "Wyzwalacz: zmiana stanu na",
         triggerFor: "przez",
         monitoredDeviceEntities: "monitorowanych encji urządzeń.",
-        offlineAction: "Akcja: persistent_notification.create z nazwą encji.",
+        offlineAction: "Akcja: persistent_notification.create z nazwą encji, jedno powiadomienie na encję.",
+        offlineDifference: "Ta automatyzacja liczy inaczej niż karta: pilnuje stanu „niedostępne” każdej encji z listy. Nie zgłasza czujnika połączenia ze stanem „rozłączono” ani urządzenia śledzonego poza domem; zgłaszają je powiadomienia o problemach.",
         yamlPreview: "Podgląd YAML",
         cancel: "Anuluj",
         create: "Utwórz",
@@ -2848,6 +2891,7 @@ class HADeviceHealth extends HTMLElement {
       this._registryLoading = null;
       this._registryLoadedAt = 0;
       this._registryRetryAt = 0;
+      this._registryFailed = false;
       this._registryStatus = 'idle';
       this._entityRegistry.clear();
       this._deviceRegistry.clear();
@@ -2964,12 +3008,39 @@ class HADeviceHealth extends HTMLElement {
       this._accessUnsubscribe = unsubscribe;
       this._startAccessPolling(connection);
       await this._refreshAccess();
-    } catch (_) {
-      if (epoch === this._accessEpoch && this._sameReadSession(session, this._readSession())) {
-        this._invalidateAccess('error');
-        this._render();
-      }
+    } catch (error) {
+      if (epoch === this._accessEpoch && this._sameReadSession(session, this._readSession())) this._accessFailed(error);
     }
+  }
+
+  // 5.4.4: why access could not be read, in the backend's words, and another try
+  // by itself. Access stays closed meanwhile.
+  _accessFailed(error) {
+    if (error?.code === 'not_loaded') { this._setNotLoaded(); return; }
+    this._invalidateAccess('error');
+    this._accessError = ['unauthorized', 'invalid_policy'].includes(error?.code) ? error.code : 'failed';
+    if (this.isConnected) this._accessRetryTimer = setTimeout(() => {
+      this._accessRetryTimer = null;
+      if (this.isConnected && this._accessMode === 'error') this._subscribeAccess();
+    }, DH_ACCESS_RETRY_MS);
+    this._render();
+  }
+
+  // Added to Home Assistant but not running: the saved restrictions are unknown,
+  // so nothing opens. The subscription and the polling notice when it is back.
+  _setNotLoaded() {
+    if (this._accessMode !== 'not_loaded') { this._invalidateAccess('not_loaded', false); this._render(); }
+    if (!this._accessPollingConnection && this._hass?.connection) this._startAccessPolling(this._hass.connection);
+  }
+
+  _notLoadedMessage() {
+    const pl = this._lang === 'pl', admin = this._hass?.user?.is_admin === true;
+    if (pl) return admin
+      ? 'Integracja Device Health nie jest załadowana. W menu Ustawienia → Urządzenia oraz usługi znajdź „Device Health” i włącz ją albo przeładuj.'
+      : 'Integracja Device Health nie jest załadowana. Poproś administratora o sprawdzenie integracji.';
+    return admin
+      ? 'Device Health is not loaded. In Settings → Devices & services, find “Device Health” and enable or reload it.'
+      : 'Device Health is not loaded. Ask an administrator to check the integration.';
   }
 
   _startAccessPolling(connection) {
@@ -3014,6 +3085,10 @@ class HADeviceHealth extends HTMLElement {
 
   _invalidateAccess(mode = 'pending', unsubscribe = true) {
     this._accessEpoch++;
+    clearTimeout(this._accessRetryTimer); this._accessRetryTimer = null;
+    clearTimeout(this._registryRetryTimer); this._registryRetryTimer = null;
+    this._accessError = '';
+    this._registryFailed = false;
     if (unsubscribe && this._accessUnsubscribe) this._accessUnsubscribe();
     if (unsubscribe) this._accessUnsubscribe = null;
     if (unsubscribe) this._stopAccessPolling();
@@ -3058,6 +3133,7 @@ class HADeviceHealth extends HTMLElement {
         this._render();
         return true;
       }
+      if (access?.status === 'not_loaded') { this._setNotLoaded(); return false; }
       if (access?.status !== 'active' || !access.features || !Number.isInteger(access.revision)) throw new Error('invalid_access');
       const oldAccess = this._access;
       const changed = !oldAccess || oldAccess.revision !== access.revision || oldAccess.can_manage !== access.can_manage || oldAccess.entry_id !== access.entry_id || JSON.stringify(oldAccess.features) !== JSON.stringify(access.features);
@@ -3075,11 +3151,8 @@ class HADeviceHealth extends HTMLElement {
         this._generateAlerts(); this._render();
       } else if (oldAccess?.totals !== access.totals && this._isSmall()) this._render();
       return true;
-    } catch (_) {
-      if (epoch === this._accessEpoch && this._sameReadSession(session, this._readSession())) {
-        this._invalidateAccess('error');
-        this._render();
-      }
+    } catch (error) {
+      if (epoch === this._accessEpoch && this._sameReadSession(session, this._readSession())) this._accessFailed(error);
       return false;
     }
   }
@@ -3091,7 +3164,7 @@ class HADeviceHealth extends HTMLElement {
     const names = pl ? {diagnostics:'Diagnostyka',history:'Historia',actions:'Akcje',visible:'Widoczność',read:'Odczyt',execute:'Wykonanie',inherit:'Domyślne',household:'Domownicy',admin:'Administratorzy',selected_users:'Wybrani użytkownicy'} : {diagnostics:'Diagnostics',history:'History',actions:'Actions',visible:'Visibility',read:'Read',execute:'Execute',inherit:'Default',household:'Household',admin:'Administrators',selected_users:'Selected users'};
     const operations = {diagnostics:['visible','read'],history:['visible','read'],actions:['visible','read','execute']};
     const rows = Object.entries(operations).flatMap(([feature, types]) => types.map(operation => {
-      const rule = this._accessPolicy.policy.features?.[feature]?.[operation] || {mode:'inherit'};
+      const rule = (this._accessDraft || this._accessPolicy.policy.features)?.[feature]?.[operation] || {mode:'inherit'};
       const id = `${feature}-${operation}`;
       return `<div class="access-rule"><label>${names[feature]} · ${names[operation]} <select data-access-rule="${id}">${['inherit','household','admin','selected_users'].map(mode=>`<option value="${mode}" ${rule.mode === mode ? 'selected' : ''}>${names[mode]}</option>`).join('')}</select></label>${this._renderAccessUsers(id, rule.user_ids || [], rule.mode !== 'selected_users')}</div>`;
     })).join('');
@@ -3104,7 +3177,7 @@ class HADeviceHealth extends HTMLElement {
   _renderAccessUsers(id, chosen, hidden) {
     const pl = this._lang === 'pl';
     const users = this._accessUsers;
-    if (!Array.isArray(users)) return `<label class="access-users" data-access-users-for="${id}"${hidden ? ' hidden' : ''}>${pl ? 'Wybrani użytkownicy: identyfikatory, po jednym w wierszu' : 'Selected users: user IDs, one per line'}<textarea data-access-users="${id}" rows="2">${_esc(chosen.join('\n'))}</textarea><small>${pl ? 'Nie udało się odczytać listy użytkowników Home Assistant. Identyfikator użytkownika: Ustawienia → Osoby → zakładka Użytkownicy (widoczna w trybie zaawansowanym) → użytkownik.' : 'The list of Home Assistant users could not be read. A user ID: Settings → People → Users tab (shown in advanced mode) → the user.'}</small></label>`;
+    if (!Array.isArray(users)) return `<label class="access-users" data-access-users-for="${id}"${hidden ? ' hidden' : ''}>${pl ? 'Wybrani użytkownicy: identyfikatory, po jednym w wierszu' : 'Selected users: user IDs, one per line'}<textarea data-access-users="${id}" rows="2">${_esc(chosen.join('\n'))}</textarea><small>${pl ? 'Nie udało się odczytać listy użytkowników Home Assistant. Identyfikator użytkownika: w menu Ustawienia → Osoby → zakładka Użytkownicy (widoczna w trybie zaawansowanym) → użytkownik.' : 'The list of Home Assistant users could not be read. A user ID: Settings → People → Users tab (shown in advanced mode) → the user.'}</small></label>`;
     const known = new Set(users.map(user => user.id));
     const rows = [...users.map(user => [user.id, user.name]), ...chosen.filter(userId => !known.has(userId)).map(userId => [userId, `${userId} (${pl ? 'nie ma już takiego użytkownika' : 'no longer a user'})`])];
     return `<fieldset class="access-users" data-access-user-list="${id}" data-access-users-for="${id}"${hidden ? ' hidden' : ''}><legend>${pl ? 'Wybrani użytkownicy' : 'Selected users'}</legend>${rows.length ? rows.map(([userId, name]) => `<label><input type="checkbox" value="${_esc(userId)}"${chosen.includes(userId) ? ' checked' : ''}> ${_esc(name)}</label>`).join('') : `<p>${pl ? 'Brak użytkowników.' : 'No users.'}</p>`}</fieldset>`;
@@ -3147,21 +3220,33 @@ class HADeviceHealth extends HTMLElement {
     // One save at a time: a second tap while it runs sends nothing.
     if (this._accessSaving || hass?.user?.is_admin !== true || this._access?.can_manage !== true || !entryId || !this._accessPolicy) return;
     this._accessSaving = true;
+    this._pendingFocus = this._focusSpot();
     for (const button of this.shadowRoot.querySelectorAll('.access-save')) button.disabled = true;
     try { await this._saveAccessPolicy(hass, session, epoch, entryId); } finally { this._accessSaving = false; }
   }
 
-  async _saveAccessPolicy(hass, session, epoch, entryId) {
-    const features = {};
-    for (const select of this.shadowRoot.querySelectorAll('[data-access-rule]')) {
+  // 5.4.4: what is chosen on screen survives a tab change and any other redraw,
+  // until it is saved, cancelled or access changes.
+  _captureAccessDraft() {
+    if (!this._accessPolicy) { this._accessDraft = null; return; }
+    const rules = this.shadowRoot.querySelectorAll('[data-access-rule]');
+    if (!rules.length) return;
+    const draft = {};
+    for (const select of rules) {
       const [feature, operation] = select.dataset.accessRule.split('-');
-      const rule = {mode:select.value};
-      if (rule.mode === 'selected_users') {
-        const list = this.shadowRoot.querySelector(`[data-access-user-list="${select.dataset.accessRule}"]`);
-        rule.user_ids = list ? [...list.querySelectorAll('input:checked')].map(input => input.value)
-          : this.shadowRoot.querySelector(`[data-access-users="${select.dataset.accessRule}"]`).value.split('\n').map(id=>id.trim()).filter(Boolean);
-      }
-      (features[feature] ||= {})[operation] = rule;
+      const list = this.shadowRoot.querySelector(`[data-access-user-list="${select.dataset.accessRule}"]`);
+      (draft[feature] ||= {})[operation] = {mode:select.value, user_ids:list ? [...list.querySelectorAll('input:checked')].map(input => input.value)
+        : this.shadowRoot.querySelector(`[data-access-users="${select.dataset.accessRule}"]`).value.split('\n')};
+    }
+    this._accessDraft = draft;
+  }
+
+  async _saveAccessPolicy(hass, session, epoch, entryId) {
+    this._captureAccessDraft();
+    const features = {};
+    for (const [feature, operations] of Object.entries(this._accessDraft || {})) for (const [operation, rule] of Object.entries(operations)) {
+      (features[feature] ||= {})[operation] = rule.mode === 'selected_users'
+        ? {mode:rule.mode, user_ids:rule.user_ids.map(id => id.trim()).filter(Boolean)} : {mode:rule.mode};
     }
     try {
       await hass.callWS({type:'ha_device_health/policy/set',entry_id:entryId,revision:this._accessPolicy.revision,policy:{schema:1,features}});
@@ -3176,16 +3261,56 @@ class HADeviceHealth extends HTMLElement {
     }
   }
 
+  _accessOnlyText() {
+    const pl = this._lang === 'pl';
+    if (this._accessMode === 'pending') return pl ? 'Sprawdzanie dostępu…' : 'Checking access…';
+    if (this._accessMode === 'not_loaded') return this._notLoadedMessage();
+    if (this._accessMode === 'error' && this._accessError === 'invalid_policy') return this._hass?.user?.is_admin === true
+      ? (pl ? 'Zapisane ustawienia dostępu do funkcji są uszkodzone, dlatego dostęp jest zamknięty. Usuń plik „ha_device_health.….access” z folderu .storage w konfiguracji Home Assistant i uruchom Home Assistant ponownie. Dostęp wróci do ustawień domyślnych.'
+        : 'The saved feature access settings are damaged, so access is closed. Delete the file “ha_device_health.….access” from the .storage folder of the Home Assistant configuration and restart Home Assistant. Access returns to the defaults.')
+      : (pl ? 'Ustawienia dostępu są uszkodzone. Poproś administratora o ich naprawę.' : 'The access settings are damaged. Ask an administrator to repair them.');
+    if (this._accessMode === 'error' && this._accessError !== 'unauthorized') return pl ? 'Nie udało się sprawdzić dostępu. Karta sama spróbuje ponownie.' : 'Access could not be checked. The card tries again by itself.';
+    return pl ? 'Dostęp do diagnostyki jest niedostępny.' : 'Diagnostics access is unavailable.';
+  }
+
   _renderAccessOnly() {
     const pl = this._lang === 'pl';
-    const text = this._accessMode === 'pending' ? (pl ? 'Sprawdzanie dostępu…' : 'Checking access…') : (pl ? 'Dostęp do diagnostyki jest niedostępny.' : 'Diagnostics access is unavailable.');
-    this.shadowRoot.innerHTML = `<style>:host{display:block;color:var(--primary-text-color)}.access-container{padding:16px;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:12px}button,select,textarea{font:inherit;min-height:44px}label{display:grid;gap:4px;margin:12px 0}textarea{width:100%;box-sizing:border-box}</style><div class="access-container" role="status">${_esc(text)} ${this._accessMode === 'error' ? `<button class="access-retry">${pl ? 'Ponów' : 'Retry'}</button>` : ''} ${this._renderAccessManagement()}</div>`;
+    const focus = this._focusSpot();
+    const markup = `<style>:host{display:block;color:var(--primary-text-color)}.access-container{padding:16px;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:12px}button,select,textarea{font:inherit;min-height:44px}label{display:grid;gap:4px;margin:12px 0}textarea{width:100%;box-sizing:border-box}</style><div class="access-container" role="status">${_esc(this._accessOnlyText())} ${this._accessMode === 'error' ? `<button class="access-retry">${pl ? 'Ponów' : 'Retry'}</button>` : ''} ${this._renderAccessManagement()}</div>`;
+    // A repeated try that ends the same way is not announced again.
+    if (markup === this._lastAccessHtml && this.shadowRoot.querySelector('.access-container')) return;
+    this.shadowRoot.innerHTML = markup;
+    this._lastAccessHtml = markup;
+    this._domBuilt = false;
     this.shadowRoot.querySelector('.access-retry')?.addEventListener('click', () => {
       this._invalidateAccess('pending');
       this._render();
       this._subscribeAccess();
     });
     this._bindAccessManagement();
+    this._restoreFocus(focus);
+  }
+
+  // 5.4.4: a full redraw keeps keyboard focus. A control that is disabled while
+  // it works gets it back afterwards; one that is gone hands it to its neighbour.
+  _focusSpot() {
+    const root = this.shadowRoot, active = root.activeElement, doc = this.ownerDocument;
+    if (active) return {tag:active.localName, key:_dhNodeKey(active), index:[...root.querySelectorAll(active.localName)].filter(node => _dhNodeKey(node) === _dhNodeKey(active)).indexOf(active), names:[...active.classList]};
+    return !doc.activeElement || doc.activeElement === doc.body ? this._pendingFocus || null : null;
+  }
+
+  _restoreFocus(spot) {
+    const root = this.shadowRoot;
+    this._pendingFocus = null;
+    if (!spot || root.activeElement) return;
+    const usable = node => node && !node.disabled && !node.closest('[inert],[hidden]');
+    const node = [...root.querySelectorAll(spot.tag)].filter(item => _dhNodeKey(item) === spot.key)[spot.index];
+    let target = usable(node) ? node : null;
+    if (!target) for (const [name, selectors] of Object.entries(DH_FOCUS_NEXT)) {
+      if (spot.names.includes(name)) { target = selectors.map(selector => root.querySelector(selector)).find(usable) || null; break; }
+    }
+    if (target) target.focus({preventScroll:true});
+    else if (node?.disabled) this._pendingFocus = spot;
   }
 
   _stopRegistryUpdates() {
@@ -3241,6 +3366,7 @@ class HADeviceHealth extends HTMLElement {
       this._deviceRegistry = new Map(devices.map(entry => [entry.id, entry]));
       this._registryLoadedAt = Date.now();
       this._registryRetryAt = 0;
+      this._registryFailed = false;
       this._registryStatus = 'ready';
       this._cachedStateHash = this._computeStateHash();
       this._generateAlerts();
@@ -3248,7 +3374,16 @@ class HADeviceHealth extends HTMLElement {
     }).catch(() => {
       if (!current()) return;
       this._registryStatus = 'error';
-      this._registryRetryAt = Date.now() + 30000;
+      this._registryFailed = true;
+      this._registryRetryAt = Date.now() + DH_REGISTRY_RETRY_MS;
+      // Try again also when no Home Assistant update comes.
+      clearTimeout(this._registryRetryTimer);
+      this._registryRetryTimer = setTimeout(() => {
+        this._registryRetryTimer = null;
+        if (!this.isConnected || this._registryStatus !== 'error') return;
+        this._registryRetryAt = this._registryLoadedAt = 0;
+        this._loadRegistries();
+      }, DH_REGISTRY_RETRY_MS);
       this._render(true);
     }).finally(() => {
       if (this._registryLoading !== pending) return;
@@ -4043,7 +4178,7 @@ class HADeviceHealth extends HTMLElement {
     const states = this._hass?.states;
     if (this._haNowFor !== states) {
       this._haNowFor = states;
-      const latest = Object.values(states || {}).reduce((max, state) => Math.max(max, Date.parse(state?.last_updated || state?.last_changed) || 0), 0) || null;
+      const latest = dhLatestUpdate(states);
       if (latest !== this._haNowValue) { this._haNowValue = latest; this._haSeenAt = Date.now(); }
     }
     return this._haNowValue;
@@ -4198,7 +4333,9 @@ class HADeviceHealth extends HTMLElement {
         {
           platform: "numeric_state",
           entity_id: batteryEntityIds,
-          below: batteryWarning,
+          // numeric_state has no "or equal"; the card, the entities and the
+          // notifications count a battery at the threshold as low.
+          below: Number((batteryWarning + 0.001).toFixed(3)),
         },
       ],
       condition: [],
@@ -4206,10 +4343,12 @@ class HADeviceHealth extends HTMLElement {
         {
           service: "persistent_notification.create",
           data: {
+            // One notification per entity: a new one replaces the old one.
+            notification_id: "ha_device_health_battery_{{ trigger.entity_id | replace('.', '_') }}",
             title: pl ? "Device Health: niska bateria" : "Device Health battery alert",
             message: pl
-              ? `{{ state_attr(trigger.entity_id, 'friendly_name') or trigger.entity_id }} ({{ trigger.entity_id }}): poziom {{ trigger.to_state.state }}%, poniżej ${batteryWarning}%.`
-              : `{{ state_attr(trigger.entity_id, 'friendly_name') or trigger.entity_id }} ({{ trigger.entity_id }}) is at {{ trigger.to_state.state }}%, below ${batteryWarning}%.`,
+              ? `{{ state_attr(trigger.entity_id, 'friendly_name') or trigger.entity_id }} ({{ trigger.entity_id }}): poziom {{ trigger.to_state.state }}%, ${batteryWarning}% lub mniej.`
+              : `{{ state_attr(trigger.entity_id, 'friendly_name') or trigger.entity_id }} ({{ trigger.entity_id }}) is at {{ trigger.to_state.state }}%, at or below ${batteryWarning}%.`,
           },
         },
       ],
@@ -4237,6 +4376,7 @@ class HADeviceHealth extends HTMLElement {
         {
           service: "persistent_notification.create",
           data: {
+            notification_id: "ha_device_health_offline_{{ trigger.entity_id | replace('.', '_') }}",
             title: pl ? "Device Health: urządzenie niedostępne" : "Device Health offline alert",
             message: pl
               ? `{{ state_attr(trigger.entity_id, 'friendly_name') or trigger.entity_id }} ({{ trigger.entity_id }}): niedostępne od ${offlineMinutes} min.`
@@ -4445,16 +4585,18 @@ class HADeviceHealth extends HTMLElement {
   _nt(key) {
     const text = this._lang === 'pl' ? {
       title:'Powiadomienia o problemach', intro:'Device Health wysyła jedno powiadomienie w Home Assistant, gdy urządzenie jest offline dłużej niż 60 minut lub ma niską baterię (próg z opcji integracji). Powiadomienie znika, gdy wszystko wróci do normy.',
-      open:'Ustawienia powiadomień', adminOnly:'Tylko administrator może zmieniać powiadomienia.', noIntegration:'Powiadomienia wymagają integracji Device Health (Ustawienia → Urządzenia oraz usługi).',
+      open:'Ustawienia powiadomień', adminOnly:'Tylko administrator może zmieniać powiadomienia.', noIntegration:'Powiadomienia wymagają integracji Device Health (w menu Ustawienia → Urządzenia oraz usługi).',
       offline:'Urządzenie offline dłużej niż 60 minut', low_battery:'Niska bateria', persistent:'Powiadomienie w Home Assistant', phones:'Telefony i inne usługi notify', noPhones:'Brak usług notify. Zainstaluj aplikację Home Assistant na telefonie, aby wysyłać na telefon.',
       missing:'nie znaleziono, będzie pominięta', save:'Zapisz', test:'Zapisz i wyślij test', testNote:'Test najpierw zapisuje ustawienia powyżej, potem wysyła na wybrane kanały.', close:'Zamknij', saved:'Zapisano.', loadFailed:'Nie udało się odczytać ustawień powiadomień. Spróbuj ponownie.', saveFailed:'Nie zapisano ustawień. Sprawdź uprawnienia i spróbuj ponownie.',
-      testSent:'Wysłano: {delivered}.', testSkipped:'Pominięto (brak usługi): {skipped}.', testFailed:'Nie udało się wysłać: {failed}.', testNone:'Nic nie wysłano: włącz co najmniej jeden kanał.', busy:'Trwa…'
+      testSent:'Wysłano: {delivered}.', testSkipped:'Pominięto (brak usługi): {skipped}.', testFailed:'Nie udało się wysłać: {failed}.', testNone:'Nic nie wysłano: włącz co najmniej jeden kanał.', testError:'Zapisano, ale nie udało się wysłać testu. Spróbuj ponownie.',
+      everyone:'Powiadomienie w Home Assistant z nazwami urządzeń widzi każdy użytkownik Home Assistant, także ten bez dostępu do diagnostyki w tej karcie.', busy:'Trwa…'
     } : {
       title:'Problem notifications', intro:'Device Health sends one Home Assistant notification when a device is offline for more than 60 minutes or has a low battery (threshold from the integration options). The notification is removed when everything is fine again.',
       open:'Notification settings', adminOnly:'Only an administrator can change notifications.', noIntegration:'Notifications need the Device Health integration (Settings → Devices & services).',
       offline:'Device offline for more than 60 minutes', low_battery:'Low battery', persistent:'Notification in Home Assistant', phones:'Phones and other notify services', noPhones:'No notify services. Install the Home Assistant app on a phone to send notifications to it.',
       missing:'not found, will be skipped', save:'Save', test:'Save and send a test', testNote:'The test saves the settings above first, then sends to the chosen channels.', close:'Close', saved:'Saved.', loadFailed:'Could not read the notification settings. Try again.', saveFailed:'Settings were not saved. Check permissions and try again.',
-      testSent:'Sent: {delivered}.', testSkipped:'Skipped (service missing): {skipped}.', testFailed:'Could not send: {failed}.', testNone:'Nothing was sent: turn on at least one channel.', busy:'Working…'
+      testSent:'Sent: {delivered}.', testSkipped:'Skipped (service missing): {skipped}.', testFailed:'Could not send: {failed}.', testNone:'Nothing was sent: turn on at least one channel.', testError:'Saved, but the test could not be sent. Try again.',
+      everyone:'Every Home Assistant user can see the notification in Home Assistant with the device names, also without diagnostics access in this card.', busy:'Working…'
     };
     return text[key];
   }
@@ -4479,6 +4621,7 @@ class HADeviceHealth extends HTMLElement {
       ${box('data-notify-event="offline"', draft.events.offline, this._nt('offline'))}
       ${box('data-notify-event="low_battery"', draft.events.low_battery, this._nt('low_battery'))}
       ${box('data-notify-persistent', draft.persistent, this._nt('persistent'))}
+      <p class="dh-notify-everyone">${this._nt('everyone')}</p>
       <p class="dh-notify-label">${this._nt('phones')}</p>${phones}</fieldset>
       <div class="dh-notify-actions"><button type="button" class="dh-notify-save"${busy ? ' disabled' : ''}>${this._nt('save')}</button><button type="button" class="dh-notify-test"${busy ? ' disabled' : ''}>${this._nt('test')}</button><button type="button" class="dh-notify-close"${busy ? ' disabled' : ''}>${this._nt('close')}</button></div><p class="dh-notify-note">${this._nt('testNote')}</p>${status}</section>`;
   }
@@ -4505,6 +4648,7 @@ class HADeviceHealth extends HTMLElement {
     const hass = this._hass, epoch = this._accessEpoch;
     if (this._notifyBusy || hass?.user?.is_admin !== true || this._access?.can_manage !== true || typeof hass.callWS !== 'function') return;
     if (kind !== 'get' && !this._notifyDraft) return;
+    let savedFirst = false;
     this._notifyBusy = kind; this._notifyStatus = ''; this._render();
     try {
       if (kind === 'get') {
@@ -4524,6 +4668,7 @@ class HADeviceHealth extends HTMLElement {
         const saved = await hass.callWS({type:'ha_device_health/notifications/set', settings:JSON.parse(JSON.stringify(this._notifyDraft))});
         if (epoch !== this._accessEpoch) return;
         if (saved?.settings) this._notifyDraft = JSON.parse(JSON.stringify(saved.settings));
+        savedFirst = true;
         const result = await hass.callWS({type:'ha_device_health/notifications/test'});
         if (epoch !== this._accessEpoch) return;
         const parts = [this._nt('saved')];
@@ -4531,12 +4676,13 @@ class HADeviceHealth extends HTMLElement {
         for (const [key, label] of Object.entries(labels)) if (Array.isArray(result?.[key]) && result[key].length) parts.push(this._nt(label).replace('{' + key + '}', result[key].join(', ')));
         this._notifyStatus = parts.length > 1 ? parts.join(' ') : `${parts[0]} ${this._nt('testNone')}`;
       }
-    } catch (_) {
+    } catch (error) {
       if (epoch !== this._accessEpoch) return;
-      this._notifyStatus = this._nt(kind === 'get' ? 'loadFailed' : 'saveFailed');
+      this._notifyStatus = savedFirst ? this._nt('testError') : error?.code === 'not_loaded' ? this._notLoadedMessage() : this._nt(kind === 'get' ? 'loadFailed' : 'saveFailed');
     } finally {
-      if (epoch === this._accessEpoch) { this._notifyBusy = null; this._render(); }
-      else this._notifyBusy = null;
+      // Also when access changed meanwhile: the view must not stay on "Working…".
+      this._notifyBusy = null;
+      this._render();
     }
   }
 
@@ -4577,6 +4723,7 @@ class HADeviceHealth extends HTMLElement {
               <div class="automation-preview-title">${this._t('automation')} 2 <code>${_esc(offline?.id || "")}</code></div>
               <div>${this._t('offlineTriggerBefore')} "unavailable" ${this._t('triggerFor')} ${_esc(dialog.offlineMinutes)} ${this._t('elapsedMinutes')} ${this._t('triggerOver')} ${_esc(dialog.deviceEntityCount)} ${this._t('monitoredDeviceEntities')}</div>
               <div>${this._t('offlineAction')}</div>
+              <div>${this._t('offlineDifference')}</div>
             </div>
           </div>
 
@@ -4765,6 +4912,7 @@ class HADeviceHealth extends HTMLElement {
   // A card bound to a Device Health entity shows that entity's totals, so the
   // tile and its more-info dialog agree; otherwise the card's own model wins.
   _smallData() {
+    if (this._accessMode === 'not_loaded') return {available:false, notLoaded:true};
     const bound = dhIsAggregateEntity(this._hass, this._layout?.tap_entity);
     const model = bound ? null : this._smallModel();
     if (model) return model;
@@ -4772,10 +4920,12 @@ class HADeviceHealth extends HTMLElement {
     if (entities.available) return entities;
     const fallback = bound ? this._smallModel() : null;
     if (fallback) return fallback;
+    if (this._accessMode === 'error' && this._accessError !== 'unauthorized') return {available:false, failed:this._accessError === 'invalid_policy' ? 'damaged' : 'access'};
     const denied = ['error','ready'].includes(this._accessMode) && !(this._canAccess('diagnostics', 'visible') && this._canAccess('diagnostics', 'read'));
     // Without diagnostics access only the published totals remain; the
     // integration (5.4+) reports when they are turned off.
     const totalsOff = denied && this._accessMode === 'ready' && this._access?.totals === false;
+    if (!denied && this._registryFailed && this._registryStatus !== 'ready') return {available:false, failed:'devices'};
     return {available:false, denied, totalsOff, pending:!denied && (this._accessMode === 'pending' || this._registryStatus !== 'ready')};
   }
 
@@ -4815,7 +4965,14 @@ class HADeviceHealth extends HTMLElement {
       this._renderedMode = 'small'; this._lastSmallHtml = null;
     }
     const host = root.querySelector('[data-dh-small]');
-    const html = LAYOUT.renderSummary(this._layout, dhSummary(this._hass, this._config, this._smallData()), _esc);
+    this._lastAccessHtml = null;
+    let summary = dhSummary(this._hass, this._config, this._smallData());
+    // 5.4.4: an entity chosen for this card that no longer exists. Compact shows the
+    // whole text; button and tile a short line with the text in the tooltip.
+    const missing = this._missingEntity(), compact = this._layout?.variant === 'compact';
+    if (missing) summary = {...summary, ...(compact ? {notice:missing.long} : {secondary:missing.line}), state:summary.state === 'error' ? 'error' : 'warn'};
+    let html = LAYOUT.renderSummary(this._layout, summary, _esc);
+    if (missing && !compact) html = html.replace('data-hat-open ', `data-hat-open title="${_esc(missing.long)}" aria-description="${_esc(missing.long)}" `);
     if (html === this._lastSmallHtml) return;
     const focused = root.activeElement?.hasAttribute?.('data-hat-open');
     this._unbindSmall?.();
@@ -4829,11 +4986,30 @@ class HADeviceHealth extends HTMLElement {
   // inPlace (background refresh): when only the active tab's content changed,
   // replace just that region and skip the DOM write when nothing changed.
   _render(inPlace = false) {
-    try { return this._renderCardV540(inPlace); } finally { this._syncPanelToolbarV541(); }
+    try { return this._renderCardV540(inPlace); } finally { this._syncMissingEntity(); this._syncPanelToolbarV541(); }
+  }
+
+  _missingEntity() {
+    const missing = LAYOUT.missingEntities(this._raw, this._hass);
+    return missing.length ? LAYOUT.missingEntityNotice(missing, {language:this._lang, admin:this._hass?.user?.is_admin === true}) : null;
+  }
+
+  // The full size: one line above the card. The small sizes carry it themselves.
+  _syncMissingEntity() {
+    const root = this.shadowRoot, text = this._hass && !this._isSmall() ? this._missingEntity()?.long : '';
+    let note = root.querySelector('[data-dh-missing-entity]');
+    if (!text) { note?.remove(); return; }
+    if (!note) {
+      note = this.ownerDocument.createElement('p'); note.dataset.dhMissingEntity = ''; note.setAttribute('role', 'status');
+      note.style.cssText = 'margin:0 0 8px;padding:8px 12px;border-inline-start:4px solid var(--warning-color,#b45309);border-radius:8px;background:var(--secondary-background-color,#f3f4f6);color:var(--primary-text-color,#111827);font-size:14px;line-height:20px;overflow-wrap:break-word';
+      root.prepend(note);
+    }
+    if (note.textContent !== text) note.textContent = text;
   }
 
   _renderCardV540(inPlace = false) {
     if (!this._hass) return;
+    this._captureAccessDraft();
     if (this._isSmall()) { this._dashboardPlacementV53?.close(); this._renderSmall(); return; }
     if (this._renderedMode === 'small') { this._unbindSmall?.(); this._unbindSmall = null; this._lastSmallHtml = null; this._domBuilt = false; }
     this._renderedMode = 'full';
@@ -4842,6 +5018,8 @@ class HADeviceHealth extends HTMLElement {
       this._renderAccessOnly();
       return;
     }
+    this._lastAccessHtml = null;
+    const focusSpot = this._focusSpot();
     const familyFocus = _rememberFamilyFocus(this);
     const recordFocus = _rememberFamilyRecords(this);
     this._syncHistoryContext();
@@ -5948,10 +6126,12 @@ class HADeviceHealth extends HTMLElement {
     // Alerts Tab
     if (this._activeTab === "alerts") {
       const visibleAlerts=this._alerts.filter(alert=>this._inArea(this._deviceRegistry.has(alert.id) ? this._deviceArea(alert.id) : this._entityArea(alert.id)));
+      const alertTotalPages = Math.ceil(visibleAlerts.length / this._alertsPageSize) || 1;
+      // Alerts end by themselves: never stay on a page that no longer exists.
+      this._alertsPage = Math.min(this._alertsPage, alertTotalPages);
       const alertStart = (this._alertsPage - 1) * this._alertsPageSize;
       const alertEnd = alertStart + this._alertsPageSize;
       const paginatedAlerts = visibleAlerts.slice(alertStart, alertEnd);
-      const alertTotalPages = Math.ceil(visibleAlerts.length / this._alertsPageSize) || 1;
 
       html += `
         <div class="tab-content active">
@@ -6290,6 +6470,7 @@ ${_FAMILY_RECORD_CSS}
 
     _bindFamilyRecords(this, recordFocus);
     this._syncDashboardPlacementV53();
+    this._restoreFocus(focusSpot);
 
     // Restore the tab bar offset synchronously so no frame paints at 0.
     const tabs = this.shadowRoot.querySelector('.tabs');
@@ -6369,9 +6550,7 @@ ${_FAMILY_RECORD_CSS}
 
   _patchTabRegion(region, markup, recordFocus) {
     const root = this.shadowRoot;
-    const keyOf = node => [node.localName, node.id, ...[...node.classList].filter(name => name !== 'active').sort(),
-      ...[...node.attributes].filter(attr => attr.name.startsWith('data-') && attr.name !== 'data-record-state')
-        .map(attr => attr.name + '=' + attr.value)].join(' ');
+    const keyOf = _dhNodeKey;
     const locate = node => {
       const key = keyOf(node);
       return { tag: node.localName, key, index: [...region.querySelectorAll(node.localName)].filter(item => keyOf(item) === key).indexOf(node) };
@@ -6813,6 +6992,9 @@ ${_FAMILY_RECORD_CSS}
     this._backgroundAlertResult = null;
     this._clearOfflineTimer();
     this._stopRegistryUpdates();
+    clearTimeout(this._accessRetryTimer); this._accessRetryTimer = null;
+    clearTimeout(this._registryRetryTimer); this._registryRetryTimer = null;
+    this._registryRetryAt = 0;
     this._registryEpoch++;
     this._registryLoading = null;
     this._registryLoadedAt = 0;
@@ -6879,7 +7061,7 @@ class HaDeviceHealthEditor extends HTMLElement {
       root.insertBefore(note, root.querySelector('ha-form'));
     }
     note.textContent = this._language() === 'pl'
-      ? `Próg z karty (${own}%) jest pomijany: obowiązuje próg integracji ${threshold}%, ustawiany w Ustawienia → Urządzenia oraz usługi → Device Health → Konfiguruj.`
+      ? `Próg z karty (${own}%) jest pomijany: obowiązuje próg integracji ${threshold}%, ustawiany w menu Ustawienia → Urządzenia oraz usługi → Device Health → Konfiguruj.`
       : `The card's threshold (${own}%) is not used: the integration threshold of ${threshold}% applies, set in Settings → Devices & services → Device Health → Configure.`;
   }
   _language() { return dhPl(this._hass) || (!this._hass?.language && String(navigator.language || '').startsWith('pl')) ? 'pl' : 'en'; }
@@ -6944,7 +7126,7 @@ class HaDeviceHealthEditor extends HTMLElement {
       battery_warning: labels.editorBatteryWarning, battery_critical: labels.editorBatteryCritical,
       offline_alert_minutes: language === 'pl' ? 'Alert niedostępności po (min)' : 'Offline alert after (min)' };
     const helpers = language === 'pl'
-      ? { battery_warning: 'Tylko karta bez integracji: bateria jest niska na tym poziomie lub niżej (domyślnie 20). Z integracją Device Health karta używa progu z opcji integracji (Ustawienia → Urządzenia oraz usługi → Device Health → Konfiguruj), tak jak encje i powiadomienia.',
+      ? { battery_warning: 'Tylko karta bez integracji: bateria jest niska na tym poziomie lub niżej (domyślnie 20). Z integracją Device Health karta używa progu z opcji integracji (w menu Ustawienia → Urządzenia oraz usługi → Device Health → Konfiguruj), tak jak encje i powiadomienia.',
         tap_entity: 'Puste: encja problemu Device Health.', area_id: 'Puste: wszystkie obszary.' }
       : { battery_warning: 'Card on its own only: a battery is low at or below this level (default 20). With the Device Health integration the card uses the threshold in the integration options (Settings → Devices & services → Device Health → Configure), like the entities and notifications.',
         tap_entity: 'Empty: the Device Health problem entity.', area_id: 'Empty: all areas.' };

@@ -156,7 +156,7 @@ for (const source of SOURCES) {
   });
 
   test(`${source}: without diagnostics and with the totals turned off the card explains it, read-only`, async () => {
-    for (const [language, value, secondary] of [['en', 'Totals off', 'Enable in Device Health options'], ['pl', 'Sumy wyłączone', 'Włącz w opcjach Device Health']]) {
+    for (const [language, value, secondary] of [['en', 'Totals off', 'Ask an administrator to turn them on'], ['pl', 'Sumy wyłączone', 'Poproś administratora o włączenie']]) {
       const dom = load(source);
       try {
         const calls = [];

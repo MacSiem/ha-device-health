@@ -76,19 +76,19 @@ async def async_setup(hass, config):
     return True
 
 async def async_setup_entry(hass, entry):
-    await frontend.async_register_static(hass)
-    # One card source, settled now and after every resource change: the newer of
-    # the integration's copy and a Dashboard (HACS plugin) download serves it.
-    await frontend.async_register_card(hass)
     store = _access_store(hass, entry)
-    # Settings kept when Device Health was removed come back with the new entry.
-    await recovery.async_restore(store, _recovery_store(hass))
     before = _registered_ids(hass, entry)
-    hass.data[DOMAIN][entry.entry_id] = {"store": store}
     # Listeners and timers of this attempt. Home Assistant 2025.2 does not run
     # async_on_unload after a failed setup, so they are handed over on success.
     stops = []
     try:
+        await frontend.async_register_static(hass)
+        # One card source, settled now and after every resource change: the newer of
+        # the integration's copy and a Dashboard (HACS plugin) download serves it.
+        await frontend.async_register_card(hass)
+        # Settings kept when Device Health was removed come back with the new entry.
+        await recovery.async_restore(store, _recovery_store(hass))
+        hass.data[DOMAIN][entry.entry_id] = {"store": store}
         await _async_start_entry(hass, entry, stops)
     except BaseException:
         await _async_discard_failed_setup(hass, entry, before, stops)
@@ -186,6 +186,12 @@ async def async_unload_entry(hass, entry):
     except Exception:
         _LOGGER.warning("Device Health resource cleanup deferred until the next setup", exc_info=True)
     data = hass.data[DOMAIN].get(entry.entry_id)
+    if entry.disabled_by is not None and data and data.get("notifier"):
+        # Disabled: nobody would update or remove the notification. A reload keeps it.
+        try:
+            await data["notifier"].async_withdraw()
+        except Exception:  # noqa: BLE001 - disabling must not fail on a storage error
+            _LOGGER.warning("Device Health could not save that its notification was removed", exc_info=True)
     if data and 'lock' in data:
         async with data['lock']:
             hass.data[DOMAIN].pop(entry.entry_id, None)
@@ -203,6 +209,10 @@ async def async_remove_entry(hass, entry):
     except Exception:
         _LOGGER.warning("Device Health resource could not be handed back", exc_info=True)
     await frontend.async_remove_ownership_if_empty(hass)
+    try:
+        await notifications.async_withdraw(hass)
+    except Exception:  # noqa: BLE001 - removal must not fail on a storage error
+        _LOGGER.warning("Device Health could not save that its notification was removed", exc_info=True)
     # Keep the administrator's settings as a recovery source: adding Device
     # Health again restores feature access; notification settings and what was
     # already reported stay in their own Store.
@@ -210,3 +220,6 @@ async def async_remove_entry(hass, entry):
         await recovery.async_keep(_access_store(hass, entry), _recovery_store(hass))
     except Exception:  # noqa: BLE001 - removal must not fail on a storage error
         _LOGGER.warning("Device Health could not keep its access settings for recovery", exc_info=True)
+    # The entry leaves Home Assistant's list right after this returns; cards then
+    # learn that the integration is absent, not only unloaded.
+    hass.loop.call_soon(async_dispatcher_send, hass, websocket_api.ACCESS_SIGNAL)

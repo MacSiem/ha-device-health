@@ -6,14 +6,26 @@ the integration's low battery threshold. An offline device is reported once it
 has been offline for OFFLINE_AFTER, the default offline alert time of the card,
 so a short drop is never reported. A problem that clears is forgotten only
 after it stays clear for CLEAR_AFTER, so a device that flaps is reported once.
+
+No reading is not a recovery (5.4.4): while the state is missing, unknown or
+unavailable a reported problem stays reported and listed. Only a good reading
+starts the hour, and only a removed device or sensor ends it without one.
 """
 import re
 from datetime import timedelta
+from decimal import ROUND_HALF_UP, Decimal
 
 EVENTS = ("offline", "low_battery")
 DEFAULT_SETTINGS = {"events": {"offline": True, "low_battery": True}, "persistent": True, "notify_services": []}
 OFFLINE_AFTER = timedelta(minutes=60)
 CLEAR_AFTER = timedelta(minutes=60)
+# A sensor that is neither registered nor has a state (for example one from YAML
+# that was deleted) is dropped after this long; until then it may only be late.
+MISSING_AFTER = timedelta(hours=24)
+# A phone whose notify action failed is tried again this long after each failure,
+# then given up; one whose action does not exist yet waits until it does.
+RETRY_AFTER = (timedelta(minutes=5), timedelta(minutes=15), timedelta(minutes=60))
+FINE, UNKNOWN, MISSING, GONE = "fine", "unknown", "missing", "gone"
 # A longer list is cut: the notification always stays one summary.
 MAX_LISTED = 10
 MAX_SERVICES = 20
@@ -76,54 +88,147 @@ def memory(stored):
                     result[item] = when
         return result
 
-    notified = stored.get("notified")
+    def names(value):
+        return sorted({item for item in value if isinstance(item, str)}) if isinstance(value, list) else []
+
+    raw_sources = stored.get("sources")
+    raw_pending = stored.get("pending")
+    pending = {}
+    for service, value in (raw_pending.items() if isinstance(raw_pending, dict) else ()):
+        if not (isinstance(service, str) and isinstance(value, dict) and names(value.get("items"))):
+            continue
+        failures = value.get("failures")
+        pending[service] = {"items": names(value["items"]), "at": _time(value.get("at")),
+                            "failures": failures if type(failures) is int and failures > 0 else 0}
     return {
         "since": times("since"),
         "cleared": times("cleared"),
-        "notified": sorted({item for item in notified if isinstance(item, str)}) if isinstance(notified, list) else [],
+        "missing": times("missing"),
+        "notified": names(stored.get("notified")),
+        # The entities that reported each problem.
+        "sources": {item: names(value) for item, value in raw_sources.items() if isinstance(item, str)}
+        if isinstance(raw_sources, dict) else {},
+        # Phones that did not get a reported problem yet.
+        "pending": pending,
+        # Device Health itself removed its notification while problems were remembered.
+        "hidden": stored.get("hidden") is True,
     }
 
 
 def dump_memory(record):
+    def times(key):
+        return {item: value.isoformat() for item, value in sorted(record[key].items())}
+
     return {
-        "since": {key: value.isoformat() for key, value in sorted(record["since"].items())},
-        "cleared": {key: value.isoformat() for key, value in sorted(record["cleared"].items())},
+        "since": times("since"),
+        "cleared": times("cleared"),
+        "missing": times("missing"),
         "notified": sorted(record["notified"]),
+        "sources": {item: sorted(value) for item, value in sorted(record["sources"].items())},
+        "pending": {service: {"items": sorted(value["items"]), "failures": value["failures"],
+                              "at": value["at"].isoformat() if value["at"] else None}
+                    for service, value in sorted(record["pending"].items())},
+        "hidden": record["hidden"],
     }
 
 
-def plan(record, problems, now, config):
+def plan(record, problems, now, config, readings=None, sources=None, settled=True):
     """Decide what to do for the current problems.
 
     problems maps an item ("offline:<device>" or "low_battery:<device>") to
-    the time it started, if known. Returns (new_record, due, new_items):
+    the time it started, if known. readings says what is known about remembered
+    items that are not problems now (FINE, UNKNOWN, MISSING or GONE); without an
+    entry nothing is known. settled is False shortly after a start, when a
+    missing sensor may only be late. Returns (new_record, due, new_items):
     due are the items to show now (sorted), new_items the ones never reported
     in this run of problems; only new items send a notification.
     """
-    since = {}
+    readings, sources = readings or {}, sources or {}
+    since, cleared, missing = {}, {}, {}
+    notified = set(record["notified"])
     for item, started in problems.items():
         known = record["since"].get(item)
-        candidates = [value for value in (known, started, now) if value is not None]
-        since[item] = min(candidates)
+        # Any problem reading ends the hour of being fine, also one not yet due.
+        since[item] = min(value for value in (known, started, now) if value is not None)
+    waiting = set()
+    for item in (set(record["since"]) | notified) - set(problems):
+        reading = readings.get(item, UNKNOWN)
+        if reading == MISSING:
+            first = record["missing"].get(item, now)
+            if settled and now - first >= MISSING_AFTER:
+                reading = GONE
+            else:
+                missing[item] = first
+        if reading == GONE:
+            notified.discard(item)
+        elif reading == FINE:
+            if item in notified:
+                when = record["cleared"].get(item, now)
+                if now - when >= CLEAR_AFTER:
+                    notified.discard(item)
+                else:
+                    cleared[item] = when
+        else:
+            # Nothing known: what was known before stays as it was.
+            if item in record["since"]:
+                since[item] = record["since"][item]
+            if item in record["cleared"]:
+                cleared[item] = record["cleared"][item]
+            elif item in notified:
+                waiting.add(item)
     due = set()
-    for item, started in since.items():
+    for item in set(problems) | waiting:
         kind = item.split(":", 1)[0]
         if not config["events"].get(kind):
             continue
-        if kind == "offline" and now - started < OFFLINE_AFTER:
+        if kind == "offline" and now - since.get(item, now - OFFLINE_AFTER) < OFFLINE_AFTER:
             continue
         due.add(item)
-    notified = set(record["notified"])
-    cleared = {}
-    for item in notified - due:
-        when = record["cleared"].get(item, now)
-        if now - when >= CLEAR_AFTER:
-            continue
-        cleared[item] = when
-    notified = {item for item in notified if item in due or item in cleared}
     new_items = sorted(due - notified)
     notified |= due
-    return {"since": since, "cleared": cleared, "notified": sorted(notified)}, sorted(due), new_items
+    kept = set(since) | notified
+    return {
+        "since": since, "cleared": cleared, "missing": missing, "notified": sorted(notified),
+        "sources": {item: value for item, value in {**record["sources"], **sources}.items() if item in kept and value},
+        "pending": prune_pending(record["pending"], notified, config),
+        "hidden": record["hidden"],
+    }, sorted(due), new_items
+
+
+def prune_pending(pending, notified, config):
+    """Forget phones no longer chosen and problems that are over."""
+    result = {}
+    for service, value in pending.items():
+        items = [item for item in value["items"] if item in notified]
+        if items and service in config["notify_services"]:
+            result[service] = {**value, "items": items}
+    return result
+
+
+def retry_services(pending, due, now):
+    """Phones to try now: they miss a problem that is still there and their wait is over."""
+    return sorted(service for service, value in pending.items()
+                  if set(value["items"]) & set(due) and (value["at"] is None or now >= value["at"]))
+
+
+def after_delivery(pending, items, result, now):
+    """Pending phones after a send of the summary to some of them."""
+    pending = dict(pending)
+    for name in result["delivered"]:
+        pending.pop(name.removeprefix("notify."), None)
+    for name in result["skipped"]:
+        service = name.removeprefix("notify.")
+        old = pending.get(service, {"items": [], "failures": 0})
+        pending[service] = {"items": sorted({*old["items"], *items}), "failures": old["failures"], "at": None}
+    for name in result["failed"]:
+        service = name.removeprefix("notify.")
+        old = pending.get(service, {"items": [], "failures": 0})
+        if old["failures"] >= len(RETRY_AFTER):
+            pending.pop(service, None)
+            continue
+        pending[service] = {"items": sorted({*old["items"], *items}), "failures": old["failures"] + 1,
+                            "at": now + RETRY_AFTER[old["failures"]]}
+    return pending
 
 
 TEXT = {
@@ -154,16 +259,40 @@ def language(value):
     return "pl" if str(value or "").lower().startswith("pl") else "en"
 
 
-def message(items, names, levels, lang):
-    """One summary for all due items: (title, message). Never one per device."""
+def percent(level, lang):
+    """At most one decimal, as in the card: 12.5% in English, 12,5 % in Polish."""
+    text = f"{Decimal(str(level)).quantize(Decimal('0.1'), ROUND_HALF_UP):f}".removesuffix(".0")
+    return f"{text.replace('.', ',')}\u00a0%" if lang == "pl" else f"{text}%"
+
+
+def plain(name):
+    """A device name on one line."""
+    return " ".join(str(name).split())
+
+
+def escape_markdown(name):
+    """A device name shown as typed: no formatting, link, image or HTML in Home Assistant."""
+    text = re.sub(r"([\\`*_\[\]<>#|~!&@])", r"\\\1", plain(name))
+    text = text.replace("://", "\\://")
+    text = re.sub(r"(?i)\b(www)\.", r"\1\\.", text)
+    return re.sub(r"^(\d+)([.)])|^([-+=])", lambda m: f"{m[1]}\\{m[2]}" if m[1] else f"\\{m[3]}", text)
+
+
+def message(items, names, levels, lang, markdown=False):
+    """One summary for all due items: (title, message). Never one per device.
+
+    markdown escapes the names for Home Assistant, which renders the message as
+    Markdown; phones show plain text.
+    """
     text = TEXT[lang]
+    shown_name = escape_markdown if markdown else plain
     rows = []
     for item in items:
         kind, key = item.split(":", 1)
-        name = names.get(key) or key
+        name = shown_name(names.get(key) or key)
         level = levels.get(key)
         if kind == "low_battery":
-            shown = f"{level:g}%" if isinstance(level, (int, float)) else None
+            shown = percent(level, lang) if isinstance(level, (int, float)) else None
             rows.append(text["low_battery"].format(name=name, level=shown) if shown else text["low_battery_unknown"].format(name=name))
         else:
             rows.append(text["offline"].format(name=name))

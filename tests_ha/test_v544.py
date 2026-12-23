@@ -136,7 +136,7 @@ async def test_refresh_without_an_entry_explains_itself_in_both_languages(hass):
     with pytest.raises(ServiceValidationError) as error:
         await hass.services.async_call(DOMAIN, "refresh", {}, blocking=True)
     assert error.value.translation_key == "not_loaded"
-    for language, words in (("en", "not set up or not loaded"), ("pl", "nie jest załadowane")):
+    for language, words in (("en", "not set up or not loaded"), ("pl", "nie jest załadowana")):
         hass.config.language = language
         await async_setup_component(hass, "homeassistant", {})
         from homeassistant.helpers.translation import async_get_translations
@@ -154,7 +154,7 @@ async def test_the_notification_is_polish_on_a_polish_server(hass, freezer):
     from homeassistant.components import persistent_notification
     shown = persistent_notification._async_get_or_create_notifications(hass)[notifications.NOTIFICATION_ID]
     assert shown["title"] == "Device Health: urządzenia wymagające uwagi (1)"
-    assert "- Pilot: niska bateria (5%)" in shown["message"]
+    assert "- Pilot: niska bateria (5\u00a0%)" in shown["message"]
 
 
 def _urls(hass):

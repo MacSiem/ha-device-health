@@ -123,7 +123,7 @@ test('invalid configured thresholds use the same documented fallback in card sum
       assert.equal(card._alerts.every(a => a.type === 'battery_warning'), true, String(value));
       assert.match(card.shadowRoot.querySelector('.stats').textContent, /2 devices need attention/);
       const generated = card._buildBackgroundAutomationPayloads();
-      assert.equal(generated.automations[0].payload.trigger[0].below, 20, 'the integration default');
+      assert.equal(generated.automations[0].payload.trigger[0].below, 20.001, 'the integration default');
       assert.equal(generated.automations[1].payload.trigger[0].for.minutes, 60);
     }
   } finally { dom.window.close(); }

@@ -95,7 +95,7 @@
   "services": {
     "refresh": {
       "name": "Refresh",
-      "description": "Recomputes the Device Health totals now and returns the counts (offline devices, low batteries, devices with problems). Administrators only. Entities are updated when global aggregates are published."
+      "description": "Recomputes the Device Health totals now and returns the counts (offline devices, low batteries, devices with problems). Administrators only. Entities are updated while “Publish device totals as entities” is on."
     }
   },
   "exceptions": {
