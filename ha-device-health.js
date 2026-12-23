@@ -2571,7 +2571,11 @@ class HADeviceHealth extends HTMLElement {
         networkOther: "Other",
         networkGroup: "{protocol} Network",
         previewDialog: "Generate Device Health background automations",
-        previewNote: "Creating again, for example after adding devices, updates the same two automations: the entity list, threshold and time. What you changed in them yourself stays.",
+        previewNote: "Creating again, for example after adding devices, updates the entity list in the same two automations. What you changed in them stays, also a different threshold or time.",
+        previewExact: "The preview shows exactly what will be saved, with your changes in automations that already exist.",
+        previewUnknown: "The preview shows new automations. One that already exists keeps your changes, and only its entity list is updated.",
+        keptTrigger: "The trigger keeps its own threshold or time; only its entity list is updated. Number of entities:",
+        offlineEach: "Each listed entity sends its own notification ({count} entities), so a device with several entities sends several.",
         automation: "automation",
         batteryTriggerBefore: "Trigger: battery level at or below, in %:",
         triggerOver: "over",
@@ -2597,6 +2601,7 @@ class HADeviceHealth extends HTMLElement {
         automationUpdated: "Updated existing automation {id}.",
         automationCreateFailed: "Failed to create automation {id}: {detail}",
         automationUpdateFailed: "Failed to update automation {id}: {detail}",
+        automationReadFailed: "Could not check whether automation {id} already exists, so nothing was saved in it: {detail}",
         generationFailed: "Automation generation failed: {detail}",
         reloadCalled: "automation.reload service called.",
         reloadFailed: "automation.reload failed: {detail}",
@@ -2683,7 +2688,11 @@ class HADeviceHealth extends HTMLElement {
         networkOther: "Inne",
         networkGroup: "Sieć: {protocol}",
         previewDialog: "Podgląd automatyzacji Device Health",
-        previewNote: "Ponowne utworzenie, na przykład po dodaniu urządzeń, aktualizuje te same dwie automatyzacje: listę encji, próg i czas. To, co w nich zmieniono ręcznie, zostaje.",
+        previewNote: "Ponowne utworzenie, na przykład po dodaniu urządzeń, aktualizuje listę encji w tych samych dwóch automatyzacjach. To, co w nich zmieniono, zostaje, także inny próg lub czas.",
+        previewExact: "Podgląd pokazuje dokładnie to, co zostanie zapisane, razem z Twoimi zmianami w istniejących automatyzacjach.",
+        previewUnknown: "Podgląd pokazuje nowe automatyzacje. Ta, która już istnieje, zachowa Twoje zmiany; zaktualizowana zostanie tylko jej lista encji.",
+        keptTrigger: "Wyzwalacz zachowuje własny próg lub czas; zmienia się tylko lista encji. Liczba encji:",
+        offlineEach: "Każda encja z listy wysyła osobne powiadomienie (liczba encji: {count}), więc urządzenie z kilkoma encjami wyśle ich kilka.",
         automation: "automatyzacja",
         batteryTriggerBefore: "Wyzwalacz: poziom baterii równy lub niższy, w %:",
         triggerOver: "dla",
@@ -2709,6 +2718,7 @@ class HADeviceHealth extends HTMLElement {
         automationUpdated: "Zaktualizowano istniejącą automatyzację {id}.",
         automationCreateFailed: "Nie udało się utworzyć automatyzacji {id}: {detail}",
         automationUpdateFailed: "Nie udało się zaktualizować automatyzacji {id}: {detail}",
+        automationReadFailed: "Nie udało się sprawdzić, czy automatyzacja {id} już istnieje, więc nic w niej nie zapisano: {detail}",
         generationFailed: "Generowanie automatyzacji nie powiodło się: {detail}",
         reloadCalled: "Wywołano usługę automation.reload.",
         reloadFailed: "Ponowne wczytanie automatyzacji (automation.reload) nie powiodło się: {detail}",
@@ -4445,17 +4455,44 @@ class HADeviceHealth extends HTMLElement {
     }).sort((a, b) => a[1] - b[1]).map(([entityId]) => entityId);
   }
 
-  // The saved automation with a fresh entity list, threshold and time. Everything an
-  // administrator changed in it stays: name, texts, conditions, other triggers and actions.
+  // The trigger of a saved automation that this card wrote: by its ID, or in one saved
+  // before 5.4.4 (without an ID) by its entities. at is -1 when none is clearly ours;
+  // same says whether its threshold or time are the ones this card would write.
+  _ownTrigger(saved, ours) {
+    const list = value => value === undefined || value === null ? [] : Array.isArray(value) ? [...value] : [value];
+    const key = "triggers" in saved ? "triggers" : "trigger", triggers = list(saved[key]);
+    const minutes = value => typeof value === "object" && value ? (value.days || 0) * 1440 + (value.hours || 0) * 60 + Number(value.minutes || 0) + (value.seconds || 0) / 60
+      : typeof value === "string" && /^\d+:\d+(:\d+)?$/.test(value) ? value.split(":").reduce((sum, part, index) => sum + part * [60, 1, 1 / 60][index], 0) : Number(value ?? NaN) / 60;
+    // Up to 5.4.3 the battery trigger had the threshold itself, now it is a little above it.
+    const same = item => ours.platform === "numeric_state" ? item.above === undefined && [ours.below, Number(ours.below.toFixed(2))].includes(Number(item.below))
+      : list(item.to).includes(ours.to) && minutes(item.for) === ours.for.minutes;
+    const kind = triggers.map((item, index) => index).filter(index => (triggers[index]?.platform || triggers[index]?.trigger) === ours.platform);
+    const domain = id => String(id).split(".")[0], fresh = new Set(ours.entity_id);
+    // A list of the user's own may share a few entities. Ours has most of what the card
+    // finds in the same domains, or the values this card writes.
+    const common = index => {
+      const ids = list(triggers[index].entity_id), domains = new Set(ids.map(domain)), shared = ids.filter(id => fresh.has(id)).length;
+      return shared * 2 > ours.entity_id.filter(id => domains.has(domain(id))).length || same(triggers[index]) ? shared : 0;
+    };
+    let at = kind.find(index => triggers[index].id === ours.id) ?? -1;
+    if (at < 0) {
+      const found = kind.map(index => [common(index), index]).filter(([shared]) => shared).sort((a, b) => b[0] - a[0]);
+      if (found.length && found[0][0] !== found[1]?.[0]) at = found[0][1];
+    }
+    return { key, triggers, at, same: at < 0 || same(triggers[at]) };
+  }
+
+  // The saved automation with a fresh entity list. Everything an administrator changed in
+  // it stays: threshold, time, name, texts, conditions, other triggers and actions.
   _updatedAutomation(saved, payload) {
     if (!saved || typeof saved !== "object" || Array.isArray(saved)) return payload;
     const list = value => value === undefined || value === null ? [] : Array.isArray(value) ? [...value] : [value];
     const [ours] = payload.trigger, [note] = payload.action;
     const result = { ...saved, id: payload.id };
-    const triggersKey = "triggers" in saved ? "triggers" : "trigger", triggers = list(saved[triggersKey]);
-    const at = triggers.findIndex(item => (item?.platform || item?.trigger) === ours.platform && (ours.to === undefined || item.to === ours.to));
-    const { platform, ...fresh } = ours;
-    if (at < 0) triggers.unshift(ours); else triggers[at] = { ...triggers[at], ...fresh };
+    const { key: triggersKey, triggers, at, same } = this._ownTrigger(saved, ours);
+    // Added last: without an ID the others are numbered by their place.
+    if (at < 0) triggers.push(ours);
+    else triggers[at] = { ...triggers[at], id: triggers[at].id ?? ours.id, entity_id: ours.entity_id, ...(same && ours.below !== undefined ? { below: ours.below } : {}) };
     result[triggersKey] = triggers;
     // Texts of any version of this card are brought up to date, own texts are not.
     const shape = text => String(text ?? "").replace(/\d+(\.\d+)?/g, "#");
@@ -4463,7 +4500,8 @@ class HADeviceHealth extends HTMLElement {
     const actionsKey = "actions" in saved ? "actions" : "action";
     let updated = false;
     result[actionsKey] = list(saved[actionsKey]).map(item => {
-      if (updated || (item?.service || item?.action) !== note.service || !item.data) return item;
+      // The texts name the threshold or time, so with other values they stay too.
+      if (updated || !same || (item?.service || item?.action) !== note.service || !item.data) return item;
       const data = { ...item.data }, own = key => !known(key).includes(shape(data[key]));
       if (own("title") && own("message")) return item;
       updated = true;
@@ -4473,14 +4511,6 @@ class HADeviceHealth extends HTMLElement {
     });
     if (saved.description === undefined || DH_AUTOMATION_TEXTS.some(texts => texts.description === saved.description)) result.description = payload.description;
     return result;
-  }
-
-  // Also one that was renamed or turned off in Home Assistant: its ID stays.
-  _automationExists(automation) {
-    const states = this._hass?.states || {};
-    return Boolean(states[automation.entityId])
-      || [...this._entityRegistry.values()].some(entry => entry.platform === "automation" && entry.unique_id === automation.id)
-      || Object.keys(states).some(id => id.startsWith("automation.") && states[id].attributes?.id === automation.id);
   }
 
   _buildBackgroundAutomationPayloads() {
@@ -4513,6 +4543,7 @@ class HADeviceHealth extends HTMLElement {
       max: 20,
       trigger: [
         {
+          id: "device_health_battery",
           platform: "numeric_state",
           entity_id: batteryEntityIds,
           // numeric_state has no "or equal"; the card, the entities and the
@@ -4542,6 +4573,7 @@ class HADeviceHealth extends HTMLElement {
       max: 20,
       trigger: [
         {
+          id: "device_health_offline",
           platform: "state",
           entity_id: deviceEntityIds,
           to: "unavailable",
@@ -4696,6 +4728,7 @@ class HADeviceHealth extends HTMLElement {
       [/^Updated existing automation (.+)\.$/, 'automationUpdated', ['id']],
       [/^Failed to create automation ([^:]+): ([\s\S]*)$/, 'automationCreateFailed', ['id', 'detail']],
       [/^Failed to update automation ([^:]+): ([\s\S]*)$/, 'automationUpdateFailed', ['id', 'detail']],
+      [/^Could not read automation ([^:]+): ([\s\S]*)$/, 'automationReadFailed', ['id', 'detail']],
       [/^Automation generation failed: ([\s\S]*)$/, 'generationFailed', ['detail']],
       [/^automation\.reload failed: ([\s\S]*)$/, 'reloadFailed', ['detail']],
       [/^Write of automation ([^:]+) is unconfirmed: ([\s\S]*)$/, 'automationWriteUnconfirmed', ['id', 'detail']],
@@ -4765,14 +4798,14 @@ class HADeviceHealth extends HTMLElement {
       title:'Powiadomienia o problemach', intro:'Device Health wysyła jedno powiadomienie w Home Assistant, gdy urządzenie jest offline dłużej niż 60 minut lub ma niską baterię (próg z opcji integracji). Powiadomienie znika, gdy wszystko wróci do normy.',
       open:'Ustawienia powiadomień', adminOnly:'Tylko administrator może zmieniać powiadomienia.', noIntegration:'Powiadomienia wymagają integracji Device Health (w menu Ustawienia → Urządzenia oraz usługi).',
       offline:'Urządzenie offline dłużej niż 60 minut', low_battery:'Niska bateria', persistent:'Powiadomienie w Home Assistant', phones:'Telefony i inne usługi notify', noPhones:'Brak usług notify. Zainstaluj aplikację Home Assistant na telefonie, aby wysyłać na telefon.',
-      missing:'nie znaleziono, będzie pominięta', save:'Zapisz', test:'Zapisz i wyślij test', testNote:'Test najpierw zapisuje ustawienia powyżej, potem wysyła na wybrane kanały.', close:'Zamknij', saved:'Zapisano.', loadFailed:'Nie udało się odczytać ustawień powiadomień. Spróbuj ponownie.', saveFailed:'Nie zapisano ustawień. Sprawdź uprawnienia i spróbuj ponownie.', notSaved:'Nie zapisano ustawień, nadal działają poprzednie. Sprawdź wolne miejsce na dysku i log Home Assistanta, a potem zapisz ponownie.',
+      missing:'nie znaleziono, będzie pominięta', save:'Zapisz', test:'Zapisz i wyślij test', testNote:'Test najpierw zapisuje ustawienia powyżej, potem wysyła na wybrane kanały.', close:'Zamknij', saved:'Zapisano.', loadFailed:'Nie udało się odczytać ustawień powiadomień. Spróbuj ponownie.', saveFailed:'Nie zapisano ustawień. Sprawdź uprawnienia i spróbuj ponownie.', notSaved:'Nie zapisano ustawień, nadal działają poprzednie. Sprawdź wolne miejsce na dysku i log Home Assistanta, a potem zapisz ponownie.', notConfirmed:'Nie potwierdzono zapisu. Jeśli dysk dokończy zapis, nowe ustawienia zaczną działać po następnej kontroli.',
       testSent:'Wysłano: {delivered}.', testSkipped:'Pominięto (brak usługi): {skipped}.', testFailed:'Nie udało się wysłać: {failed}.', testNone:'Nic nie wysłano: włącz co najmniej jeden kanał.', testError:'Zapisano, ale nie udało się wysłać testu. Spróbuj ponownie.',
       everyone:'Powiadomienie w Home Assistant z nazwami urządzeń widzi każdy użytkownik Home Assistant, także ten bez dostępu do diagnostyki w tej karcie.', busy:'Trwa…'
     } : {
       title:'Problem notifications', intro:'Device Health sends one Home Assistant notification when a device is offline for more than 60 minutes or has a low battery (threshold from the integration options). The notification is removed when everything is fine again.',
       open:'Notification settings', adminOnly:'Only an administrator can change notifications.', noIntegration:'Notifications need the Device Health integration (Settings → Devices & services).',
       offline:'Device offline for more than 60 minutes', low_battery:'Low battery', persistent:'Notification in Home Assistant', phones:'Phones and other notify services', noPhones:'No notify services. Install the Home Assistant app on a phone to send notifications to it.',
-      missing:'not found, will be skipped', save:'Save', test:'Save and send a test', testNote:'The test saves the settings above first, then sends to the chosen channels.', close:'Close', saved:'Saved.', loadFailed:'Could not read the notification settings. Try again.', saveFailed:'Settings were not saved. Check permissions and try again.', notSaved:'Settings were not saved, the previous ones still apply. Check the free disk space and the Home Assistant log, then save again.',
+      missing:'not found, will be skipped', save:'Save', test:'Save and send a test', testNote:'The test saves the settings above first, then sends to the chosen channels.', close:'Close', saved:'Saved.', loadFailed:'Could not read the notification settings. Try again.', saveFailed:'Settings were not saved. Check permissions and try again.', notSaved:'Settings were not saved, the previous ones still apply. Check the free disk space and the Home Assistant log, then save again.', notConfirmed:'The save is not confirmed. If the disk still finishes it, the new settings apply after the next check.',
       testSent:'Sent: {delivered}.', testSkipped:'Skipped (service missing): {skipped}.', testFailed:'Could not send: {failed}.', testNone:'Nothing was sent: turn on at least one channel.', testError:'Saved, but the test could not be sent. Try again.',
       everyone:'Every Home Assistant user can see the notification in Home Assistant with the device names, also without diagnostics access in this card.', busy:'Working…'
     };
@@ -4856,7 +4889,7 @@ class HADeviceHealth extends HTMLElement {
       }
     } catch (error) {
       if (epoch !== this._accessEpoch) return;
-      this._notifyStatus = savedFirst ? this._nt('testError') : error?.code === 'not_loaded' ? this._notLoadedMessage() : this._nt(error?.code === 'not_saved' ? 'notSaved' : kind === 'get' ? 'loadFailed' : 'saveFailed');
+      this._notifyStatus = savedFirst ? this._nt('testError') : error?.code === 'not_loaded' ? this._notLoadedMessage() : this._nt(error?.code === 'not_saved' ? (error.translation_key === 'not_confirmed' ? 'notConfirmed' : 'notSaved') : kind === 'get' ? 'loadFailed' : 'saveFailed');
     } finally {
       // Also when access changed meanwhile: the view must not stay on "Working…".
       this._notifyBusy = null;
@@ -4876,7 +4909,7 @@ class HADeviceHealth extends HTMLElement {
         <div class="automation-dialog" role="dialog" aria-modal="true" aria-label="${this._t('previewDialog')}" tabindex="-1">
           <div class="automation-dialog-title">${this._t('backgroundAlerts')}</div>
           <div class="automation-dialog-note">
-            ${this._t('previewNote')}
+            ${this._t('previewNote')} <span class="automation-preview-state">${this._t(dialog.exact ? 'previewExact' : 'previewUnknown')}</span>
           </div>
 
           ${dialog.errors && dialog.errors.length ? `
@@ -4894,13 +4927,14 @@ class HADeviceHealth extends HTMLElement {
           <div class="automation-preview-grid">
             <div class="automation-preview-card">
               <div class="automation-preview-title">${this._t('automation')} 1 <code>${_esc(battery?.id || "")}</code></div>
-              <div>${this._t('batteryTriggerBefore')} ${_esc(dialog.batteryWarning)} ${this._t('triggerOver')} ${_esc(dialog.batteryEntityCount)} ${this._t('batterySensorEntities')}</div>
+              <div>${dialog.kept?.[0] ? `${this._t('keptTrigger')} ${_esc(dialog.batteryEntityCount)}.` : `${this._t('batteryTriggerBefore')} ${_esc(dialog.batteryWarning)} ${this._t('triggerOver')} ${_esc(dialog.batteryEntityCount)} ${this._t('batterySensorEntities')}`}</div>
               <div>${this._t('batteryAction')}</div>
             </div>
             <div class="automation-preview-card">
               <div class="automation-preview-title">${this._t('automation')} 2 <code>${_esc(offline?.id || "")}</code></div>
-              <div>${this._t('offlineTriggerBefore')} "unavailable" ${this._t('triggerFor')} ${_esc(dialog.offlineMinutes)} ${this._t('elapsedMinutes')} ${this._t('triggerOver')} ${_esc(dialog.deviceEntityCount)} ${this._t('monitoredDeviceEntities')}</div>
+              <div>${dialog.kept?.[1] ? `${this._t('keptTrigger')} ${_esc(dialog.deviceEntityCount)}.` : `${this._t('offlineTriggerBefore')} "unavailable" ${this._t('triggerFor')} ${_esc(dialog.offlineMinutes)} ${this._t('elapsedMinutes')} ${this._t('triggerOver')} ${_esc(dialog.deviceEntityCount)} ${this._t('monitoredDeviceEntities')}`}</div>
               <div>${this._t('offlineAction')}</div>
+              <div>${this._t('offlineEach').replace('{count}', _esc(dialog.deviceEntityCount ?? 0))}</div>
               <div>${this._t('offlineDifference')}</div>
             </div>
           </div>
@@ -4945,6 +4979,31 @@ class HADeviceHealth extends HTMLElement {
       };
     }
     this._render();
+    this._previewSavedAutomations(this._backgroundAlertDialog);
+  }
+
+  // What Home Assistant has saved under this ID; undefined when there is nothing.
+  async _savedAutomation(automation) {
+    try { return await this._hass.callApi('get', 'config/automation/config/' + automation.id); }
+    catch (error) {
+      if ((error?.status_code ?? error?.status) === 404) return undefined;
+      throw error?.code || error?.status_code || error?.status ? error : {status:0, message:'read'};
+    }
+  }
+
+  // The preview becomes what will really be saved as soon as existing automations are read.
+  async _previewSavedAutomations(dialog) {
+    if (dialog.errors?.length || typeof this._hass?.callApi !== 'function') return;
+    const session = this._readSession();
+    let saved;
+    try { saved = await Promise.all(dialog.automations.map(automation => this._savedAutomation(automation))); }
+    catch (error) { return; } // The dialog says that existing automations keep their changes.
+    if (this._backgroundAlertDialog !== dialog || !this._sameReadSession(session, this._readSession())) return;
+    const exists = item => item && typeof item === "object" && !Array.isArray(item);
+    dialog.exact = true;
+    dialog.kept = dialog.automations.map(({ payload }, index) => exists(saved[index]) && !this._ownTrigger(saved[index], payload.trigger[0]).same);
+    dialog.yaml = this._toYaml(dialog.automations.map(({ payload }, index) => this._updatedAutomation(saved[index], payload)));
+    this._render();
   }
 
   async _createBackgroundAlertAutomations() {
@@ -4973,17 +5032,14 @@ class HADeviceHealth extends HTMLElement {
       for (const automation of dialog.automations) {
         if (this._accessMode !== 'legacy' && !await this._refreshAccess(true)) return;
         if (!isCurrent()) return;
-        const existed = this._automationExists(automation), path = 'config/automation/config/' + automation.id;
-        let read = !existed;
+        let existed = false, read = false;
         try {
-          let payload = automation.payload;
-          if (existed) {
-            try { payload = this._updatedAutomation(await this._hass.callApi('get', path), payload); }
-            catch (error) { if ((error?.status_code ?? error?.status) !== 404) throw error?.code || error?.status_code || error?.status ? error : {status:0, message:'read'}; }
-            if (!isCurrent()) return;
-            read = true;
-          }
-          await this._hass.callApi('post', path, payload);
+          // Always asked for: the states and the registry may not list one that is there.
+          const saved = await this._savedAutomation(automation);
+          if (!isCurrent()) return;
+          existed = Boolean(saved);
+          read = true;
+          await this._hass.callApi('post', 'config/automation/config/' + automation.id, this._updatedAutomation(saved, automation.payload));
           results.push({
             ok: true,
             code: 'success',
@@ -4999,7 +5055,7 @@ class HADeviceHealth extends HTMLElement {
             code,
             label: automation.label,
             id: automation.id,
-            message: code === 'unconfirmed'
+            message: !read ? `Could not read automation ${automation.id}: ${this._backgroundAlertError(error)}` : code === 'unconfirmed'
               ? `Write of automation ${automation.id} is unconfirmed: ${this._backgroundAlertError(error)}`
               : `Failed to ${existed ? "update" : "create"} automation ${automation.id}: ${this._backgroundAlertError(error)}`,
           });

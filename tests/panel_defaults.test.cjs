@@ -83,7 +83,7 @@ test('administrator retains background automation creation and reload',async()=>
  try {
   const posts=[],services=[];card._hass.user={is_admin:true};card._activeTab='alerts';card._render();
   assert.ok(card.shadowRoot.querySelector('.background-alerts-generate'));
-  card._hass.callApi=async(...args)=>posts.push(args);card._hass.callService=async(...args)=>services.push(args);
+  card._hass.callApi=async(...args)=>{if(args[0]==='get')throw{status_code:404};posts.push(args);};card._hass.callService=async(...args)=>services.push(args);
   card._backgroundAlertDialog={automations:[{id:'qa_background',entityId:'automation.qa_background',label:'QA',payload:{alias:'QA'}}],errors:[]};
   await card._createBackgroundAlertAutomations();
   assert.deepEqual(posts,[['post','config/automation/config/qa_background',{alias:'QA'}]]);

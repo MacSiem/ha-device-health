@@ -202,8 +202,11 @@ async def _notifications_reply(hass, connection, msg, work):
         connection.send_error(msg['id'], 'not_loaded', 'Device Health is not loaded')
     except ValueError as err:
         connection.send_error(msg['id'], 'invalid_format', str(err))
-    except NotSavedError:
-        connection.send_error(msg['id'], 'not_saved', 'The settings were not saved')
+    except NotSavedError as err:
+        if err.pending:
+            connection.send_error(msg['id'], 'not_saved', 'The save is not confirmed yet', translation_key='not_confirmed')
+        else:
+            connection.send_error(msg['id'], 'not_saved', 'The settings were not saved')
 
 
 @websocket_api.websocket_command({vol.Required('type'): f'{DOMAIN}/notifications/get'})

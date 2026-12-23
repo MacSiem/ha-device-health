@@ -61,12 +61,20 @@ SHOWN_KEY = f"{DOMAIN}_notification_shown"
 SHARED_KEY = f"{DOMAIN}_notification_data"
 # A notify action that has not answered by then counts as failed.
 PHONE_TIMEOUT = 30
-# Settings that are not confirmed on disk by then count as not saved.
+# A read or write of the file that has not ended by then is no longer waited for;
+# settings count as not saved.
 SAVE_TIMEOUT = 15
 
 
 class NotSavedError(Exception):
-    """The settings are not on disk; the previous ones still apply."""
+    """The settings are not on disk; the previous ones still apply.
+
+    With pending the disk has not answered yet: they apply if the write still succeeds.
+    """
+
+    def __init__(self, pending=False):
+        super().__init__("not confirmed yet" if pending else "not saved")
+        self.pending = pending
 
 
 class Shared:
@@ -80,8 +88,12 @@ class Shared:
         # there was put there by somebody else, for example from a backup.
         self.saved = None
         self.save_failed = False
-        # One read or write of the file at a time.
+        # One read or write of the file at a time, also one nobody waits for any more:
+        # a thread cannot be stopped, and an old write must not end after a newer one.
         self.io = asyncio.Lock()
+        self.io_task = None
+        # The settings being written right now.
+        self.writing = None
         # A user closed the notification.
         self.dismissed = False
         # How many checks or saves are running, and the phones being called right now.
@@ -95,6 +107,29 @@ class Shared:
             yield
         finally:
             self.busy -= 1
+
+    async def async_disk(self, loop, work):
+        """Run work alone on the file; TimeoutError when it takes too long.
+
+        It goes on after that, and the next one starts only when it has ended. One
+        that had to wait too long for its turn never starts.
+        """
+        async def alone():
+            try:
+                with self.work():
+                    return await work()
+            finally:
+                self.io_task = None
+                self.io.release()
+
+        async with asyncio.timeout(SAVE_TIMEOUT):
+            await self.io.acquire()
+            # Not a task of Home Assistant: its stop neither waits for a disk that
+            # hangs nor cancels a write halfway.
+            self.io_task = task = loop.create_task(alone(), name=f"{DOMAIN}_notification_file")
+            # Without this an error after the limit would be logged as never retrieved.
+            task.add_done_callback(lambda done: done.cancelled() or done.exception())
+            return await asyncio.shield(task)
 
 
 def notification_store(hass):
@@ -204,10 +239,15 @@ class ProblemNotifier:
             self._shared.raw, self._shared.saved, self._shared.dismissed = None, None, False
 
     async def async_load(self):
-        """The data in use, after a look at the disk."""
-        async with self._shared.io:
-            await self._async_adopt()
-        return self._shared.raw
+        """The data in use, after a look at the disk; a disk that hangs does not hold up what is known."""
+        shared = self._shared
+        try:
+            await shared.async_disk(self.hass.loop, self._async_adopt)
+        except TimeoutError:
+            if shared.raw is None:
+                raise
+            _LOGGER.debug("Device Health goes on without its notification file, the disk does not answer")
+        return shared.raw
 
     async def _async_adopt(self):
         """Take over a file that is not the one last read or saved.
@@ -237,11 +277,13 @@ class ProblemNotifier:
         stays in use and the next check saves it again.
         """
         shared = self._shared
-        try:
-            async with asyncio.timeout(SAVE_TIMEOUT), shared.io:
+
+        async def write():
+            shared.writing = settings
+            try:
+                await self._async_adopt()
                 if self.hass.is_stopping:
                     raise OSError("Home Assistant is stopping")  # It puts the write off.
-                await self._async_adopt()
                 # A copy: Home Assistant writes it in another thread while raw may change.
                 data = deepcopy(shared.raw if settings is None else {**shared.raw, "settings": settings})
                 await self.store.async_save(data)
@@ -251,13 +293,21 @@ class ProblemNotifier:
                 if settings is not None:
                     shared.raw["settings"] = settings
                 shared.save_failed = False
+            finally:
+                shared.writing = None
+
+        try:
+            await shared.async_disk(self.hass.loop, write)
         except Exception as err:  # noqa: BLE001 - e.g. a full disk
             if settings is not None:
-                raise NotSavedError from err
-            if not shared.save_failed:  # Logged once; every check tries again.
-                shared.save_failed = True
-                _LOGGER.warning("Device Health could not save its notification memory (%s); the next check tries again",
-                                str(err) or type(err).__name__)
+                raise NotSavedError(shared.writing is settings) from err
+            self._save_failed(err)
+
+    def _save_failed(self, err):
+        if not self._shared.save_failed:  # Logged once; every check tries again.
+            self._shared.save_failed = True
+            _LOGGER.warning("Device Health could not save its notification memory (%s); the next check tries again",
+                            str(err) or type(err).__name__)
 
     async def async_settings(self):
         return notify_model.settings((await self.async_load()).get("settings"))
@@ -275,7 +325,7 @@ class ProblemNotifier:
         except (TimeoutError, NotSavedError) as err:
             _LOGGER.error("Device Health could not confirm that the notification settings were saved (%s)",
                           err.__cause__ or "no answer from the disk")
-            raise NotSavedError from err
+            raise NotSavedError(self._shared.writing is config) from err
         self.schedule()
         return config
 

@@ -4,6 +4,8 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { JSDOM } = require('jsdom');
 
+// The card asks for a saved automation before each write; here there is none.
+const asked = () => new Promise(resolve => setTimeout(resolve, 0));
 function setup() {
   const dom = new JSDOM('', { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/' });
   dom.window.eval(readFileSync(join(__dirname, '..', 'ha-device-health.js'), 'utf8'));
@@ -14,7 +16,7 @@ function setup() {
   const pending = new Promise(resolve => { finish = resolve; });
   card._registryLoadedAt = Date.now();
   card.hass = { language: 'en', user: { id: 'qa-admin', is_admin: true }, states: {},
-    callApi: async (...args) => { posts.push(args); if (posts.length === 1) await pending; },
+    callApi: async (...args) => { if (args[0] === 'get') throw { status_code: 404 }; posts.push(args); if (posts.length === 1) await pending; },
     callService: async (...args) => { services.push(args); } };
   card._backgroundAlertDialog = { errors: [], automations: [
     { id: 'qa_battery', entityId: 'automation.qa_battery', label: 'Battery', payload: { alias: 'QA battery' } },
@@ -28,6 +30,7 @@ test('a second create while HA is pending does not duplicate automation writes',
   try {
     const first = card._createBackgroundAlertAutomations();
     const second = card._createBackgroundAlertAutomations();
+    await asked();
     assert.equal(posts.length, 1);
     finish(); await Promise.all([first, second]);
     assert.deepEqual(posts.map(p => p[1]), ['config/automation/config/qa_battery', 'config/automation/config/qa_offline']);
@@ -40,6 +43,7 @@ for (const change of ['role lost', 'different administrator']) {
     const { dom, card, posts, services, finish } = setup();
     try {
       const first = card._createBackgroundAlertAutomations();
+      await asked();
       card.hass = { ...card._hass, user: change === 'role lost'
         ? { id: 'qa-admin', is_admin: false } : { id: 'qa-other', is_admin: true } };
       finish(); await first;
@@ -55,6 +59,7 @@ test('ordinary HA and language updates preserve an authorized pending operation'
   const { dom, card, posts, services, finish } = setup();
   try {
     const first = card._createBackgroundAlertAutomations();
+    await asked();
     card.hass = { ...card._hass, language: 'pl', user: { id: 'qa-admin', is_admin: true } };
     finish(); await first;
     assert.equal(posts.length, 2);
@@ -68,6 +73,7 @@ test('losing and regaining admin before a reply never resumes the cancelled oper
   const { dom, card, posts, services, finish } = setup();
   try {
     const first = card._createBackgroundAlertAutomations();
+    await asked();
     const hass = card._hass;
     card.hass = { ...hass, user: { id: 'qa-admin', is_admin: false } };
     card.hass = hass;
@@ -84,7 +90,7 @@ test('losing and regaining admin before a reply never resumes the cancelled oper
 test('failed writes report failures, skip reload and permit a successful retry', async () => {
   const { dom, card, posts, services, finish } = setup();
   try {
-    card._hass.callApi = async (...args) => { posts.push(args); throw Error('QA denied'); };
+    card._hass.callApi = async (...args) => { if (args[0] === 'get') throw { status_code: 404 }; posts.push(args); throw Error('QA denied'); };
     await card._createBackgroundAlertAutomations();
     assert.equal(posts.length, 2);
     assert.deepEqual(services, []);
@@ -92,7 +98,7 @@ test('failed writes report failures, skip reload and permit a successful retry',
     assert.equal(card._backgroundAlertResult.results.every(r => !r.ok), true);
     assert.doesNotMatch(card.shadowRoot.textContent, /QA denied/);
     assert.equal(card._backgroundAlertResult.code, 'unconfirmed');
-    card._hass.callApi = async (...args) => { posts.push(args); };
+    card._hass.callApi = async (...args) => { if (args[0] === 'get') throw { status_code: 404 }; posts.push(args); };
     await card._createBackgroundAlertAutomations();
     assert.equal(posts.length, 4);
     assert.deepEqual(services.map(args => [args[0], args[1], {...args[2]}, args[3], args[4]]), [['automation', 'reload', {}, undefined, false]]);
@@ -104,6 +110,7 @@ test('partial success and reload failure stay truthful and release the pending g
   const { dom, card, posts, services, finish } = setup();
   try {
     card._hass.callApi = async (...args) => {
+      if (args[0] === 'get') throw { status_code: 404 };
       posts.push(args);
       if (args[1] === 'config/automation/config/qa_offline') throw Error('QA offline denied');
     };
@@ -128,6 +135,7 @@ for (const change of ['disconnect', 'disconnect and reconnect', 'same-user conne
     try {
       dom.window.document.body.append(card);
       const first = card._createBackgroundAlertAutomations();
+      await asked();
       if (change.startsWith('disconnect')) {
         card.remove();
         if (change === 'disconnect and reconnect') dom.window.document.body.append(card);
@@ -157,7 +165,7 @@ test('connection replacement clears a preview built from the previous session', 
 test('HA structured HTTP errors show a useful status and never stringify an object', async () => {
   const { dom, card, finish } = setup();
   try {
-    card._hass.callApi = async () => { throw { error: 'request_failed', status_code: 500, body: null }; };
+    card._hass.callApi = async (...args) => { if (args[0] === 'get') throw { status_code: 404 }; throw { error: 'request_failed', status_code: 500, body: null }; };
     await card._createBackgroundAlertAutomations();
     const results = card._backgroundAlertResult.results;
     assert.equal(results.every(r => r.ok === false), true);
@@ -165,7 +173,7 @@ test('HA structured HTTP errors show a useful status and never stringify an obje
     assert.equal(results.some(r => r.message.includes('[object Object]')), false);
     card.hass = { ...card._hass, language: 'pl' };
     assert.match(card.shadowRoot.querySelector('.automation-dialog-results').textContent, /Żądanie Home Assistant nie powiodło się \(HTTP 500\)/);
-    card._hass.callApi = async () => { throw { message: '<img src=x onerror=alert(1)>' }; };
+    card._hass.callApi = async (...args) => { if (args[0] === 'get') throw { status_code: 404 }; throw { message: '<img src=x onerror=alert(1)>' }; };
     await card._createBackgroundAlertAutomations();
     assert.ok(!card.shadowRoot.querySelector('.automation-dialog').textContent.includes('<img src=x onerror=alert(1)>'));
     assert.equal(card.shadowRoot.querySelector('.automation-dialog img'), null, 'raw error content is omitted');
@@ -191,7 +199,7 @@ for (const language of ['en', 'pl']) {
       try {
         card.hass={...card._hass,language};
         if(scenario.empty)card._backgroundAlertDialog.automations=[];
-        card._hass.callApi=async(...args)=>{const index=posts.length;posts.push(args);if(scenario.fail==='all'||scenario.fail===index)throw scenario.error;};
+        card._hass.callApi=async(...args)=>{if (args[0] === 'get') throw { status_code: 404 }; const index=posts.length;posts.push(args);if(scenario.fail==='all'||scenario.fail===index)throw scenario.error;};
         card._hass.callService=async(...args)=>{services.push(args);if(scenario.reloadError)throw scenario.reloadError;};
         await card._createBackgroundAlertAutomations();
         const result=card._backgroundAlertResult;

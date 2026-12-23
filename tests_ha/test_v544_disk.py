@@ -1,6 +1,8 @@
 """5.4.4: settings and memory files on a full disk, or put back from a backup while Home Assistant runs."""
 import asyncio
 import json
+import threading
+import time
 from unittest.mock import patch
 
 import pytest
@@ -18,13 +20,14 @@ from test_v544_restart import auto_enable_custom_integrations, start  # noqa: F4
 
 class Connection:
     def __init__(self, user):
-        self.user, self.results, self.errors = user, [], []
+        self.user, self.results, self.errors, self.key = user, [], [], None
 
     def send_result(self, _id, value=None):
         self.results.append(value)
 
-    def send_error(self, _id, code, _text):
+    def send_error(self, _id, code, _text, translation_key=None):
         self.errors.append(code)
+        self.key = translation_key
 
 
 async def ask(run, command, **values):
@@ -85,8 +88,10 @@ async def test_notification_settings_that_do_not_reach_the_disk_are_not_saved(st
 
 async def test_a_disk_that_does_not_answer_ends_as_not_saved(start):  # noqa: F811
     async with start(hall="50") as run:
+        gate = asyncio.Event()
+
         async def hangs(*_args):
-            await asyncio.Event().wait()
+            await gate.wait()
 
         with patch.object(Store, "_async_write_data", hangs):
             save = asyncio.create_task(ask(run, websocket_api.set_notifications, settings={"persistent": False}))
@@ -97,7 +102,137 @@ async def test_a_disk_that_does_not_answer_ends_as_not_saved(start):  # noqa: F8
                 await asyncio.sleep(0)
             assert save.done()
             answer = await save
+            gate.set()
+            await turns()
         assert answer.errors == ["not_saved"]
+
+
+class SlowDisk:
+    """The first write of the notification file hangs in its thread until let_go()."""
+
+    def __init__(self):
+        self.gate, self.started, self.done = threading.Event(), False, False
+
+    def __enter__(self):
+        # The first name is that of newer versions of Home Assistant.
+        name = next(name for name in ("_write_prepared_data", "_write_data") if hasattr(Store, name))
+        real, disk = getattr(Store, name), self
+
+        def write(store, *args):
+            first = store.key == STORE_KEY and not disk.started
+            if first:
+                disk.started = True
+                disk.gate.wait(30)
+            real(store, *args)
+            disk.done = disk.done or first
+
+        self._patch = patch.object(Store, name, write)
+        self._patch.start()
+        return self
+
+    def __exit__(self, *_args):
+        self.gate.set()
+        self._patch.stop()
+
+    async def let_go(self):
+        self.gate.set()
+        await turns(lambda: self.done)
+        await turns()
+
+
+async def turns(ready=None):
+    """Real time for threads while the clock of the test stands still."""
+    for step in range(600):
+        if ready() if ready else step > 25:
+            return
+        await asyncio.get_running_loop().run_in_executor(None, time.sleep, .005)
+    raise AssertionError("not ready")
+
+
+async def limit(run, task):
+    """Nobody waits longer than the limit."""
+    await turns()
+    assert not task.done()
+    run.freezer.tick(20)
+    await turns(task.done)
+    return await task
+
+
+async def test_a_write_that_ends_late_applies_after_the_answer(start, files):  # noqa: F811
+    async with start(hall="50") as run:
+        await run.notifier.async_save_settings({"notify_services": ["old"]})
+        with SlowDisk() as disk:
+            answer = await limit(run, asyncio.create_task(
+                ask(run, websocket_api.set_notifications, settings={"notify_services": ["phone"]})))
+            assert (answer.errors, answer.key) == (["not_saved"], "not_confirmed")
+            # The card gets an answer meanwhile: what still applies.
+            shown = await limit(run, asyncio.create_task(ask(run, websocket_api.get_notifications)))
+            assert shown.results[0]["settings"]["notify_services"] == ["old"]
+            await disk.let_go()
+        await run.wait()
+        assert (await run.notifier.async_settings())["notify_services"] == ["phone"]
+        assert files.read(STORE_KEY)["settings"]["notify_services"] == ["phone"]
+
+
+@pytest.mark.parametrize("first", ["settings", "memory"])
+async def test_a_late_write_never_replaces_a_newer_one(start, files, first):  # noqa: F811
+    async with start(hall="50") as run:
+        await run.notifier.async_save_settings({"notify_services": ["old"]})
+        await run.wait(10)
+        with SlowDisk() as disk:
+            if first == "settings":
+                task = asyncio.create_task(ask(run, websocket_api.set_notifications, settings={"notify_services": ["first"]}))
+                assert (await limit(run, task)).errors == ["not_saved"]
+            else:
+                run.level("sensor.hall_battery", "5")
+                task = asyncio.create_task(run.notifier.async_evaluate())
+                await turns(lambda: disk.started)
+                run.freezer.tick(20)  # The check goes on without the disk.
+                await turns()
+            # Not started while the old write is still running: nothing of it applies later.
+            answer = await limit(run, asyncio.create_task(
+                ask(run, websocket_api.set_notifications, settings={"notify_services": ["second"]})))
+            assert (answer.results, answer.errors, answer.key) == ([], ["not_saved"], None)
+            await disk.let_go()
+            if first == "memory":
+                run.freezer.tick(20)
+                await turns(task.done)
+            in_use = ["first"] if first == "settings" else ["old"]
+            assert (await run.notifier.async_settings())["notify_services"] == in_use
+            # The disk answers again: what is said to be saved stays.
+            answer = await ask(run, websocket_api.set_notifications, settings={"notify_services": ["phone"]})
+            assert answer.results and files.read(STORE_KEY)["settings"]["notify_services"] == ["phone"]
+            await turns()
+        await run.wait(10)
+        assert (await run.notifier.async_settings())["notify_services"] == ["phone"]
+        assert files.read(STORE_KEY)["settings"]["notify_services"] == ["phone"]
+
+
+async def test_a_problem_is_reported_while_the_disk_hangs(start):  # noqa: F811
+    async with start(hall="50") as run:
+        await run.notifier.async_save_settings({"notify_services": ["phone"]})
+        await run.wait(10)
+        with SlowDisk() as disk:
+            run.level("sensor.hall_battery", "5")
+            check = asyncio.create_task(run.notifier.async_evaluate())
+            for _ in range(3):
+                await turns()
+                run.freezer.tick(20)
+            await turns(lambda: check.done() and run.phone)
+            assert "Hall" in run.text and len(run.phone) == 1
+            await disk.let_go()
+        await run.wait(10)
+        assert len(run.phone) == 1
+
+
+async def test_home_assistant_stops_while_the_disk_hangs(start, files):  # noqa: F811
+    with SlowDisk() as disk:
+        async with start(hall="50") as run:
+            save = asyncio.create_task(ask(run, websocket_api.set_notifications, settings={"notify_services": ["phone"]}))
+            assert (await limit(run, save)).errors == ["not_saved"]
+        assert disk.started and not disk.done, "the stop waited for the disk"
+        await disk.let_go()
+    assert files.read(STORE_KEY)["settings"]["notify_services"] == ["phone"]
 
 
 async def test_settings_are_not_confirmed_while_home_assistant_stops(start):  # noqa: F811

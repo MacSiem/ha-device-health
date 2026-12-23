@@ -305,7 +305,9 @@ box. Nothing to set up: no blueprint and no YAML.
 - **Saved means on disk.** The card says "Saved." only after the settings were read
   back from the disk. If that fails (for example a full disk), it says "Settings were not
   saved, the previous ones still apply. Check the free disk space and the Home Assistant
-  log, then save again." and keeps your choices on screen.
+  log, then save again." and keeps your choices on screen. If the disk does not answer
+  within 15 seconds, it says "The save is not confirmed. If the disk still finishes it,
+  the new settings apply after the next check."; that check runs every 5 minutes.
 - **Test.** **Save and send a test** saves the settings shown, sends a test through
   them and shows what was sent, skipped or failed.
 - **Turn off.** Each problem type (offline, low battery) and the Home Assistant
@@ -333,6 +335,8 @@ odpowie w ciągu 30 sekund, jest traktowana jak błąd i próbowana ponownie; po
 telefony, powiadomienie w Home Assistant i zapis ustawień na nią nie czekają.
 Karta pisze „Zapisano.” dopiero po odczytaniu ustawień z dysku; gdy zapis się nie uda,
 mówi, że nadal działają poprzednie i co sprawdzić, a Twój wybór zostaje na ekranie.
+Gdy dysk nie odpowie w ciągu 15 sekund, karta pisze: „Nie potwierdzono zapisu. Jeśli dysk
+dokończy zapis, nowe ustawienia zaczną działać po następnej kontroli.” (kontrola jest co 5 minut).
 
 Gdy zapisanych ustawień dostępu nie da się odczytać ani przywrócić, karta jest zamknięta
 dla wszystkich, a komunikat w menu Ustawienia → System → Naprawy mówi, co zrobić:
@@ -442,14 +446,21 @@ Device Health itself. It counts differently from the card: it reports an entity
 that stays `unavailable` for the configured
 duration, and does not report a connection sensor that says disconnected (`off`)
 or a tracker that is away (`not_home`); the card and the problem notifications do.
-There is one notification per entity: a new one replaces the previous one. Existing
+Each entity sends its own notification, so a device with several entities sends
+several; a new one replaces the previous one of that entity. Existing
 low readings do not by themselves trigger a newly created numeric-state automation.
 
 The generator uses one shared pair of automation IDs for the HA instance.
-Creating from another card updates that pair with its thresholds and entity list.
-Re-run it after adding devices. This updates the entity list, threshold and time and
-keeps what you changed yourself: the name, mode, conditions, your own texts, and
-triggers or actions you added. If the existing automation cannot be read, nothing is written. The battery list is limited to the first 150
+Creating from another card updates that pair.
+Re-run it after adding devices. This updates the entity list and keeps everything
+else: the threshold and time, name, mode, conditions, your own texts, and triggers or
+actions you added. To use another threshold or time, change it in the automation, or
+delete the automation and create it again. The card finds its own trigger by the ID
+`device_health_battery` or `device_health_offline`; in automations from before 5.4.4 by
+its entities. If none is clearly its own, it adds one and leaves yours alone. If the card
+cannot check whether the automation exists, nothing is written. The preview shows exactly
+what will be saved, or, when it cannot read existing automations, says that they keep
+your changes. The battery list is limited to the first 150
 readings, with a warning when it is truncated. Review the preview before saving.
 
 ## FAQ
