@@ -39,6 +39,7 @@ function setup({integration = true, admin = true} = {}) {
         if (access instanceof Error) throw access;
         return access;
       }
+      if (message.type === 'config_entries/get') return [];
       if (message.type === 'config/entity_registry/list') return [{entity_id:'sensor.qa_battery',device_id:'qa-device'}];
       if (message.type === 'config/device_registry/list') return [{id:'qa-device',name:'QA Device'}];
       if (message.type === 'ha_device_health/policy/get') return {policy:{schema:1,features:{}},revision:0};

@@ -1,13 +1,17 @@
 """Policy API. The existing dashboard remains the resource authority for its data."""
 import asyncio
+import logging
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
+from . import recovery
 from .const import DOMAIN, battery_threshold
 
 ACCESS_SIGNAL = f"{DOMAIN}_access_changed"
 from .feature_access import default_feature_access, effective_feature_capabilities, validate_feature_access
+
+_LOGGER = logging.getLogger(__name__)
 
 async def actor(hass, connection):
     uid = getattr(getattr(connection, 'user', None), 'id', None)
@@ -18,11 +22,25 @@ async def actor(hass, connection):
 
 async def read_policy(data):
     raw = await data['store'].async_load()
+    if raw is None and data.get('recovery') is not None:
+        # Missing file: the copy, if there is one (a damaged file is renamed by Home Assistant).
+        if await recovery.async_restore(data['store'], data['recovery']):
+            raw = await data['store'].async_load()
+            _LOGGER.warning('Device Health restored its access settings from the copy')
+        elif await recovery.async_damaged(data['store'].hass, data['store']):
+            raise ValueError('invalid_policy')
     if raw is None:
         return {'policy': default_feature_access(), 'revision': 0}
     if (type(raw) is not dict or set(raw) != {'policy', 'revision'} or type(raw['revision']) is not int or raw['revision'] < 0):
         raise ValueError('invalid_policy')
     return {'policy': validate_feature_access(raw['policy']), 'revision': raw['revision']}
+
+async def read_policy_for_admin(data):
+    """Damaged settings read as the defaults, so that an administrator can save them anew."""
+    try:
+        return await read_policy(data)
+    except ValueError:
+        return {'policy': default_feature_access(), 'revision': 0, 'damaged': True}
 
 def entry_data(hass, entry_id):
     data = hass.data[DOMAIN][entry_id]
@@ -126,7 +144,7 @@ async def get_policy(hass, connection, msg):
     try:
         data = entry_data(hass, msg['entry_id'])
         async with data['lock']:
-            result = await read_policy(data)
+            result = await read_policy_for_admin(data)
             if not (await actor(hass, connection)).is_admin or hass.data[DOMAIN].get(msg['entry_id']) is not data:
                 raise PermissionError()
             connection.send_result(msg['id'], result)
@@ -140,7 +158,7 @@ async def set_policy(hass, connection, msg):
         policy = validate_feature_access(msg['policy'])
         data = entry_data(hass, msg['entry_id'])
         async with data['lock']:
-            current = await read_policy(data)
+            current = await read_policy_for_admin(data)
             if not (await actor(hass, connection)).is_admin or hass.data[DOMAIN].get(msg['entry_id']) is not data:
                 raise PermissionError()
             if current['revision'] != msg['revision']:
@@ -148,6 +166,8 @@ async def set_policy(hass, connection, msg):
                 return
             result = {'policy': policy, 'revision': current['revision'] + 1}
             await data['store'].async_save(result)
+            if data.get('recovery') is not None:
+                await recovery.async_copy(result, data['recovery'])
             async_dispatcher_send(hass, ACCESS_SIGNAL)
             connection.send_result(msg['id'], {'revision': result['revision']})
     except (PermissionError, ValueError, KeyError):

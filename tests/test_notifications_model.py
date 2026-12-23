@@ -52,10 +52,11 @@ class SettingsTest(unittest.TestCase):
 
     def test_damaged_memory_reads_as_empty(self):
         self.assertEqual(notify.memory({"since": {"a": "not a time"}, "notified": "x"}),
-                         {"since": {}, "cleared": {}, "missing": {}, "notified": [], "sources": {}, "pending": {}, "dismissed": False})
+                         {"since": {}, "cleared": {}, "missing": {}, "seen": {}, "silent": {}, "notified": [], "sources": {}, "entities": {}, "pending": {}, "dismissed": False})
         self.assertEqual(notify.memory({"sources": [], "pending": {"a": 1, "b": {"items": "x"}}, "dismissed": 1, "missing": 4}),
                          notify.memory(None))
         record = {"since": {"offline:d": T0}, "cleared": {}, "missing": {"offline:e": T0}, "notified": ["offline:d"],
+                  "seen": {"offline:f": T0}, "silent": {"offline:g": T0}, "entities": {"binary_sensor.d": "id"},
                   "sources": {"offline:d": ["binary_sensor.d"]}, "dismissed": True,
                   "pending": {"phone": {"items": ["offline:d"], "failures": 1, "at": minutes(5)},
                               "late": {"items": ["offline:d"], "failures": 0, "at": None}}}
@@ -201,7 +202,7 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(kept.data, {"access": self.POLICY})
         self.assertTrue(asyncio.run(recovery.async_restore(new, kept)))
         self.assertEqual(new.data, self.POLICY)
-        self.assertTrue(kept.removed)
+        self.assertFalse(kept.removed, "5.4.4: the copy also replaces a damaged file")
 
     def test_existing_settings_are_never_replaced(self):
         current = FakeStore({"policy": {"schema": 1, "features": {}}, "revision": 9})

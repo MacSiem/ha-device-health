@@ -15,19 +15,24 @@
 **Fixed**
 
 - On a Polish server, the automations created from the card send their notifications in Polish. Create them again from the card to update existing ones.
-- After a restart of Home Assistant, the notification with the problems that still last is shown again, without a new message to phones. Before, it was gone, as if everything were fine. A notification you closed stays closed until there is a new problem. After updating, one you closed earlier can come back once.
+- After a restart of Home Assistant, the notification with the problems that still last is shown again, without a new message to phones. Before, it was gone, as if everything were fine. A notification you closed stays closed until there is a new problem, also one found while the Home Assistant notification was turned off. After updating, one you closed earlier can come back once.
 - A problem that was already reported is not reported again to phones after a restart when its sensor comes back late.
-- The notification no longer disappears while the problem lasts: a missing, unknown or unavailable sensor does not count as repaired. If a problem comes back within an hour, the notification in Home Assistant lists it again without a new message to phones. A removed device or sensor leaves the list.
-- The notification is removed when the integration is disabled or removed, or when the Home Assistant notification is turned off.
+- The notification no longer disappears while the problem lasts: a missing, unknown or unavailable sensor does not count as repaired. If a problem comes back within an hour, the notification in Home Assistant lists it again without a new message to phones. A removed device or sensor leaves the list; a sensor without a unique ID that disappears stays for 24 hours, because it may just be late.
+- Changing the entity ID of a battery sensor does not list it twice or send the message to phones again.
+- Time without a reading, or with Home Assistant off, does not count towards the 60 minutes offline. The time before it does, so a device that is really offline is still reported.
+- Reloading the integration while a phone is slow to answer does not send the message twice.
+- The notification is removed when the integration is disabled (also after it failed to load) or removed, or when the Home Assistant notification is turned off.
 - A phone that did not get the message is tried again, without repeating it to the others.
 - Device names in the Home Assistant notification are shown as typed, never as formatting or links. Battery levels are rounded as in the card.
-- With the integration added but not loaded, the card no longer opens what an administrator restricted. It says "Device Health is not loaded" and what to do.
+- With the integration added but not loaded, the card no longer opens what an administrator restricted. It says "Device Health is not loaded" and what to do. This includes a restart with the integration disabled, when the card comes from its Dashboard download. Without the integration that card works as before.
+- A damaged file with the feature access settings no longer opens access. The settings come back from a copy the integration now keeps; without a copy access stays closed until an administrator saves them again under **Feature access** in the card. If a damaged file was already set aside by Home Assistant and the settings were never saved again, access is closed after this update until they are.
+- One failed check of access no longer closes the card; a second one in a row does. Notification settings that are not saved yet survive it, and saving **Feature access**.
 - Small card sizes no longer say "No diagnostics access" when access could not be read, or "Loading…" forever when the device list fails. They say "Could not read" and try again by themselves.
 - **Alerts** no longer shows an empty page when the number of alerts drops.
 - "Saved, but the test could not be sent" instead of "Settings were not saved" when only the test fails, and the button no longer stays on "Working…" when access changes meanwhile.
 - Choices in **Feature access** that are not saved yet survive a change of tab.
-- Keyboard focus stays in place after saving, changing the page or a filter, and hiding an alert.
-- An entity set in the card that does not exist is named in every card size.
+- Keyboard focus stays in place after saving, changing the page or a filter, and hiding an alert, and the text cursor stays in place while you type user IDs.
+- An entity set in the card that does not exist is named in every card size, unless Device Health is not loaded, which is then said instead.
 - The README says correctly what stays after removing the integration and how to delete it.
 - If setting up Device Health fails partway, it no longer leaves unfinished entities or a card resource behind.
 - Battery and signal values, status labels, the active tab and highlighted buttons have stronger contrast in the light and dark theme, so they are easy to read.

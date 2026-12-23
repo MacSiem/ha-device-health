@@ -408,7 +408,7 @@ test('with live registry subscriptions there is no 5-minute registry re-read; wi
       dom.window.document.body.append(card);
       card.hass = hass;
       await flush();
-      assert.deepEqual(calls.sort(), ['config/device_registry/list', 'config/entity_registry/list'], 'first read');
+      assert.deepEqual(calls.sort(), ['config/device_registry/list', 'config/entity_registry/list', 'config_entries/get'], 'first read');
       calls.length = 0;
       card._registryLoadedAt = Date.now() - 6 * 60000;
       card.hass = { ...hass, states: { ...hass.states } };

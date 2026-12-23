@@ -3,9 +3,11 @@
 Feature access is stored per config entry. Before 5.4.3 removing the entry
 deleted it, so adding Device Health again started from the defaults. Now the
 policy is copied to a recovery Store on removal and restored into the new
-entry, like Storage Monitor keeps its data. Notification settings live in a
+entry, like Storage Monitor keeps its data. Since 5.4.4 the copy is also kept
+while the entry exists and replaces a damaged access file. Notification settings live in a
 Store that is not tied to the entry and are never deleted on removal.
 """
+import glob
 import logging
 
 _LOGGER = logging.getLogger(__name__)
@@ -15,6 +17,27 @@ def valid_access(raw):
     """The stored access shape (policy + revision); the policy is validated when read."""
     return (type(raw) is dict and set(raw) == {"policy", "revision"} and type(raw["revision"]) is int
             and raw["revision"] >= 0 and type(raw["policy"]) is dict)
+
+
+async def async_damaged(hass, access_store):
+    """Whether Home Assistant set aside a damaged access settings file.
+
+    Home Assistant renames a file that is not JSON to "<name>.corrupt.<time>"
+    and reads it as if it had never existed.
+    """
+    path = getattr(access_store, "path", None)
+    if not path:
+        return False
+    return bool(await hass.async_add_executor_job(glob.glob, f"{glob.escape(path)}.corrupt.*"))
+
+
+async def async_copy(access, recovery_store):
+    """Keep a copy of valid access settings, for a damaged file and for adding Device Health again."""
+    try:
+        if await recovery_store.async_load() != {"access": access}:
+            await recovery_store.async_save({"access": access})
+    except Exception:  # noqa: BLE001 - the settings themselves are saved
+        _LOGGER.warning("Device Health could not save the copy of its access settings", exc_info=True)
 
 
 async def async_keep(access_store, recovery_store):
@@ -39,7 +62,7 @@ async def async_keep(access_store, recovery_store):
 
 
 async def async_restore(access_store, recovery_store):
-    """On setup: an entry without access settings takes the recovered ones."""
+    """An entry without access settings takes the recovered ones; the copy stays."""
     try:
         if await access_store.async_load() is not None:
             return False
@@ -51,5 +74,4 @@ async def async_restore(access_store, recovery_store):
     if not valid_access(access):
         return False
     await access_store.async_save(access)
-    await recovery_store.async_remove()
     return True

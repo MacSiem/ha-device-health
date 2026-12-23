@@ -43,6 +43,7 @@ async def async_setup(hass, config):
     _delete_retired_issues(hass)
     hass.data.setdefault(DOMAIN, {})
     websocket_api.register(hass)
+    notifications.async_watch_disabled(hass)
 
     async def refresh(call):
         """Recompute the aggregates; administrators and automations only.
@@ -88,7 +89,8 @@ async def async_setup_entry(hass, entry):
         await frontend.async_register_card(hass)
         # Settings kept when Device Health was removed come back with the new entry.
         await recovery.async_restore(store, _recovery_store(hass))
-        hass.data[DOMAIN][entry.entry_id] = {"store": store}
+        hass.data[DOMAIN][entry.entry_id] = {"store": store, "recovery": _recovery_store(hass)}
+        await _async_copy_access(hass.data[DOMAIN][entry.entry_id])
         await _async_start_entry(hass, entry, stops)
     except BaseException:
         await _async_discard_failed_setup(hass, entry, before, stops)
@@ -97,6 +99,19 @@ async def async_setup_entry(hass, entry):
         entry.async_on_unload(stop)
     async_dispatcher_send(hass, websocket_api.ACCESS_SIGNAL)
     return True
+
+
+async def _async_copy_access(data):
+    """Settings saved before 5.4.4 have no copy yet."""
+    try:
+        policy = await websocket_api.read_policy(data)
+        if await data["store"].async_load() is not None:
+            await recovery.async_copy(policy, data["recovery"])
+    except ValueError:
+        _LOGGER.error("The Device Health access settings are damaged; access stays closed until an administrator "
+                      "saves them again under Feature access in the card")
+    except Exception:  # noqa: BLE001 - access stays closed while they cannot be read
+        _LOGGER.warning("Device Health could not read its access settings", exc_info=True)
 
 
 def _registered_ids(hass, entry):

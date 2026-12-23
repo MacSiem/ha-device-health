@@ -8,11 +8,12 @@ administrator. What was already reported is kept in the Store, so a restart
 does not report the same problems again. After a reload the notification
 still shown is updated (or removed) when the list differs.
 
-What happens to a reported problem (5.4.4):
+What happens to a reported problem (5.4.4), in short; every state and event is in
+docs/device-health-backend-contract.md, "Notification states":
 - good reading: off the list, forgotten after an hour of being fine; back within
   that hour it is listed again without a new message to phones;
 - no reading (missing, unknown, unavailable): stays reported and listed;
-- device or its sensor removed: off the list and forgotten;
+- device or its sensor removed: off the list and forgotten; a new entity ID changes nothing;
 - restart: Home Assistant drops its notifications, so the problems that still last
   are listed again without a message to phones; reload: the notification stays;
 - closed by a user: stays closed, also after a restart, until something new is reported;
@@ -24,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import contextmanager
 from datetime import timedelta
 
 from homeassistant.core import CoreState, callback
@@ -52,6 +54,29 @@ SETTLE = timedelta(hours=1)
 # In hass.data while our notification is on screen. It outlives a reload but not a
 # restart, so a missing notification with this mark was closed by a user.
 SHOWN_KEY = f"{DOMAIN}_notification_shown"
+SHARED_KEY = f"{DOMAIN}_notification_data"
+
+
+class Shared:
+    """What two runs share while a reload overlaps a slow message to a phone."""
+
+    def __init__(self):
+        # The stored data, read once: a check and a closed notification can be
+        # saved at the same time and must not overwrite each other.
+        self.raw = None
+        # A user closed the notification.
+        self.dismissed = False
+        # How many checks or saves are running, and the phones being reached.
+        self.busy = 0
+        self.sending = set()
+
+    @contextmanager
+    def work(self):
+        self.busy += 1
+        try:
+            yield
+        finally:
+            self.busy -= 1
 
 
 def notification_store(hass):
@@ -75,6 +100,12 @@ class Observation:
                 self.devices[device.id] = device
         self.states = {state.entity_id: state for state in hass.states.async_all()}
         self.entries = {item.entity_id: item for item in er.async_get(hass).entities.values()}
+        self.registry = {entity_id: item.id for entity_id, item in self.entries.items()}
+        # The same registration under another entity ID is the same sensor.
+        current = {registry_id: entity_id for entity_id, registry_id in self.registry.items()}
+        self.renames = {entity_id: current[registry_id] for entity_id, registry_id in record["entities"].items()
+                        if current.get(registry_id, entity_id) != entity_id}
+        self.record = record = notify_model.rename(record, self.renames)
         # The same facts as the published totals.
         facts = details(self.devices, self.entries, self.states, threshold)
         self.problems, self.levels = {}, {}
@@ -86,9 +117,15 @@ class Observation:
                 self.levels[key] = level
         self.sources = problem_sources(self.problems, self.entries, self.states, threshold) if self.problems else {}
         self.readings = {
-            item: follow_up(item, record["sources"].get(item, []), facts, self.devices, self.entries, self.states)
+            item: follow_up(item, record["sources"].get(item, []), facts, self.devices, self.entries, self.states,
+                            record["entities"])
             for item in (set(record["since"]) | set(record["notified"])) - set(self.problems)
         }
+        self.silent_since = {}
+        for item in self.readings:
+            states = [self.states.get(entity_id) for entity_id in record["sources"].get(item, [])]
+            if states and None not in states:
+                self.silent_since[item] = max(state.last_changed for state in states)
 
     def names(self, items):
         result = {}
@@ -122,24 +159,25 @@ class ProblemNotifier:
         self._levels = {}
         # Listed items without a name or level yet, right after a start.
         self._gaps = set()
-        self._dismissed = False
-        # The stored data, read once: a check and a closed notification can be
-        # saved at the same time and must not overwrite each other.
-        self._raw = None
+        self._shared = hass.data.setdefault(SHARED_KEY, Shared())
+        if not self._shared.busy:
+            # Nothing of the previous run is still working: start from the disk.
+            self._shared.raw, self._shared.dismissed = None, False
 
     async def async_load(self):
-        if self._raw is None:
+        shared = self._shared
+        if shared.raw is None:
             raw = await self.store.async_load()
-            if self._raw is None:
-                self._raw = raw if isinstance(raw, dict) else {}
-                self._dismissed = self._dismissed or notify_model.memory(self._raw.get("memory"))["dismissed"]
-        return self._raw
+            if shared.raw is None:
+                shared.raw = raw if isinstance(raw, dict) else {}
+                shared.dismissed = shared.dismissed or notify_model.memory(shared.raw.get("memory"))["dismissed"]
+        return shared.raw
 
     async def _async_save(self, raw):
         try:
             await self.store.async_save(raw)
         except BaseException:
-            self._raw = None  # Not saved: go on from what is on disk.
+            self._shared.raw = None  # Not saved: go on from what is on disk.
             raise
 
     async def async_settings(self):
@@ -148,13 +186,14 @@ class ProblemNotifier:
     async def async_save_settings(self, value):
         config = notify_model.validate(value)
         async with self._lock:
-            raw = await self.async_load()
-            raw["settings"] = config
-            if not config["persistent"] and self._existing() is not None:
-                # The channel is off: its old list must not stay on screen.
-                self._dismiss()
-                self._shown = None
-            await self._async_save(raw)
+            with self._shared.work():
+                raw = await self.async_load()
+                raw["settings"] = config
+                if not config["persistent"] and self._existing() is not None:
+                    # The channel is off: its old list must not stay on screen.
+                    self._dismiss()
+                    self._shown = None
+                await self._async_save(raw)
         self.schedule()
         return config
 
@@ -174,16 +213,17 @@ class ProblemNotifier:
         if not self.hass.data.get(SHOWN_KEY) or self.hass.is_stopping:
             return
         self.hass.data.pop(SHOWN_KEY)
-        self._dismissed = True
+        self._shared.dismissed = True
         self.hass.async_create_task(self._async_save_dismissed(), f"{DOMAIN}_notification_closed")
 
     async def _async_save_dismissed(self):
         # Not under the lock: a check may be waiting for a phone, and a restart may follow.
         try:
-            raw = await self.async_load()
-            if self._dismissed:  # Nothing new was shown meanwhile.
-                raw["memory"] = notify_model.dump_memory({**notify_model.memory(raw.get("memory")), "dismissed": True})
-                await self._async_save(raw)
+            with self._shared.work():
+                raw = await self.async_load()
+                if self._shared.dismissed:  # Nothing new was shown meanwhile.
+                    raw["memory"] = notify_model.dump_memory({**notify_model.memory(raw.get("memory")), "dismissed": True})
+                    await self._async_save(raw)
         except Exception:  # noqa: BLE001 - the next check saves it
             _LOGGER.warning("Device Health could not save that its notification was closed", exc_info=True)
 
@@ -231,41 +271,62 @@ class ProblemNotifier:
 
     async def async_evaluate(self, now=None):
         async with self._lock:
-            now = now or dt_util.utcnow()
-            raw = await self.async_load()
-            if self._stopped or self.hass.is_stopping:
-                return None  # Unloaded meanwhile; nothing may be shown any more.
-            if self.hass.data.get(SHOWN_KEY) and self._existing() is None:
-                # Closed while Device Health was not loaded, for example during a reload.
-                self.hass.data.pop(SHOWN_KEY)
-                self._dismissed = True
-            config = notify_model.settings(raw.get("settings"))
-            before = notify_model.memory(raw.get("memory"))
-            seen = Observation(self.hass, self.threshold, before)
-            record, due, new_items = notify_model.plan(
-                before, seen.problems, now, config, seen.readings, seen.sources, settled=now - self._started >= SETTLE)
-            self._levels = {key: level for key, level in {**self._levels, **seen.levels}.items()
-                            if f"low_battery:{key}" in record["notified"]}
-            self._show(record, due, seen, config, bool(new_items))
-            services = config["notify_services"] if new_items else notify_model.retry_services(record["pending"], due, now)
-            if new_items:
-                # Remembered before sending, with every phone as not reached yet:
-                # a restart in the middle neither repeats nor loses the message.
-                for service in services:
-                    items = record["pending"].get(service, {"items": []})["items"]
-                    record["pending"][service] = {"items": sorted({*items, *new_items}), "failures": 0, "at": None}
-                await self._async_save_memory(raw, record)
-            delivered = None
-            if services:
-                title, text = notify_model.message(due, seen.names(due), self._levels, self._language())
-                delivered = await self._async_send_phones(title, text, services, retry=not new_items)
-                record["pending"] = notify_model.after_delivery(record["pending"], new_items, delivered, now)
+            with self._shared.work():
+                return await self._async_evaluate(now or dt_util.utcnow())
+
+    async def _async_evaluate(self, now):
+        shared = self._shared
+        raw = await self.async_load()
+        if self._stopped or self.hass.is_stopping:
+            return None  # Unloaded meanwhile; nothing may be shown any more.
+        if self.hass.data.get(SHOWN_KEY) and self._existing() is None:
+            # Closed while Device Health was not loaded, for example during a reload.
+            self.hass.data.pop(SHOWN_KEY)
+            shared.dismissed = True
+        config = notify_model.settings(raw.get("settings"))
+        seen = Observation(self.hass, self.threshold, notify_model.memory(raw.get("memory")))
+        record, due, new_items = notify_model.plan(
+            seen.record, seen.problems, now, config, seen.readings, seen.sources, settled=now - self._started >= SETTLE,
+            registry=seen.registry, silent_since=seen.silent_since, run_started=self._started)
+        levels = {seen.renames.get(key, key): level for key, level in self._levels.items()}
+        self._levels = {key: level for key, level in {**levels, **seen.levels}.items()
+                        if f"low_battery:{key}" in record["notified"]}
+        self._show(record, due, seen, config, bool(new_items))
+        services = config["notify_services"] if new_items else notify_model.retry_services(record["pending"], due, now)
+        if new_items:
+            # Remembered before sending, with every phone as not reached yet:
+            # a restart in the middle neither repeats nor loses the message.
+            for service in services:
+                items = record["pending"].get(service, {"items": []})["items"]
+                record["pending"][service] = {"items": sorted({*items, *new_items}), "failures": 0, "at": None}
             await self._async_save_memory(raw, record)
-            return delivered
+        # The run before a reload may still be waiting for a phone; its result decides.
+        services = [service for service in services if service not in shared.sending]
+        delivered = None
+        if services:
+            title, text = notify_model.message(due, seen.names(due), self._levels, self._language())
+            shared.sending.update(services)
+            try:
+                delivered = await self._async_send_phones(title, text, services, retry=not new_items)
+            finally:
+                shared.sending.difference_update(services)
+            if self._stopped:
+                # Reloaded meanwhile: the next run may have saved more since; add only this result.
+                raw = await self.async_load()
+                record = notify_model.memory(raw.get("memory"))
+            before = record["pending"]
+            record["pending"] = notify_model.after_delivery(before, new_items, delivered, now)
+            for service in services:
+                # Problems found after this message was written are still to be sent.
+                later = [item for item in before.get(service, {"items": []})["items"] if item not in due]
+                if later and self._stopped and service not in record["pending"]:
+                    record["pending"][service] = {"items": later, "failures": 0, "at": None}
+        await self._async_save_memory(raw, record)
+        return delivered
 
     async def _async_save_memory(self, raw, record):
         # The current value: a user may have closed the notification meanwhile.
-        stored = notify_model.dump_memory({**record, "dismissed": self._dismissed})
+        stored = notify_model.dump_memory({**record, "dismissed": self._shared.dismissed})
         if stored == raw.get("memory") or (raw.get("memory") is None and not any(stored.values())):
             return
         raw["memory"] = stored
@@ -281,7 +342,8 @@ class ProblemNotifier:
             # All clear (also after a restart), or this channel is off.
             if existing is not None:
                 self._dismiss()
-            self._dismissed = self._dismissed and bool(record["notified"])
+            # A new problem ends "closed by a user" also when it cannot be shown now.
+            self._shared.dismissed = self._shared.dismissed and bool(record["notified"]) and not new
             self._shown = None
             return
         names = seen.names(due)
@@ -295,7 +357,7 @@ class ProblemNotifier:
             # restart or removed by Device Health itself. Phones already know.
             # Closed by a user: stays closed. While Home Assistant is starting,
             # most sensors are still missing: wait.
-            write = not self._dismissed and self.hass.state is CoreState.running
+            write = not self._shared.dismissed and self.hass.state is CoreState.running
             if not write:
                 self._shown = None
                 return
@@ -311,7 +373,7 @@ class ProblemNotifier:
         if write:
             self._create(title, text, NOTIFICATION_ID)
         self.hass.data[SHOWN_KEY] = True
-        self._dismissed = False
+        self._shared.dismissed = False
         self._gaps = gaps
         self._shown = due
 
@@ -322,13 +384,7 @@ class ProblemNotifier:
 
     def _existing(self):
         """Our notification as Home Assistant shows it now, or None."""
-        from homeassistant.components import persistent_notification
-
-        try:
-            notifications = persistent_notification._async_get_or_create_notifications(self.hass)
-        except Exception:  # noqa: BLE001 - internal helper; without it nothing is replaced
-            return None
-        return notifications.get(NOTIFICATION_ID)
+        return _notifications(self.hass).get(NOTIFICATION_ID)
 
     def _create(self, title, text, notification_id):
         from homeassistant.components import persistent_notification
@@ -380,6 +436,33 @@ async def async_setup_notifications(hass, threshold):
     if not await async_setup_component(hass, "persistent_notification", {}):
         _LOGGER.warning("Device Health notifications in Home Assistant are not available")
     return ProblemNotifier(hass, threshold)
+
+
+@callback
+def async_watch_disabled(hass):
+    """Take the notification down when an entry that is not running is disabled.
+
+    After a failed reload Home Assistant does not call async_unload_entry.
+    """
+    from homeassistant.config_entries import SIGNAL_CONFIG_ENTRY_CHANGED, ConfigEntryState
+
+    @callback
+    def changed(_change, entry):
+        if (entry.domain == DOMAIN and entry.disabled_by and entry.state is ConfigEntryState.NOT_LOADED
+                and NOTIFICATION_ID in _notifications(hass)):
+            async_withdraw(hass)
+
+    async_dispatcher_connect(hass, SIGNAL_CONFIG_ENTRY_CHANGED, changed)
+
+
+def _notifications(hass):
+    """All notifications as Home Assistant shows them now."""
+    from homeassistant.components import persistent_notification
+
+    try:
+        return persistent_notification._async_get_or_create_notifications(hass)
+    except Exception:  # noqa: BLE001 - internal helper; without it nothing is replaced
+        return {}
 
 
 @callback

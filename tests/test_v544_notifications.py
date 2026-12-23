@@ -47,12 +47,60 @@ class PlanTest(unittest.TestCase):
         record, _, _ = step(notify.memory(None), {LOW: None}, 0)
         self.assertEqual(step(record, {}, 600)[1], [LOW])
 
-    def test_an_unreported_offline_time_survives_a_gap(self):
+    def test_a_gap_does_not_count_to_the_offline_hour_but_the_time_before_does(self):
         record, due, _ = step(notify.memory(None), {OFF: at(0)}, 30)
         self.assertEqual(due, [])
-        record, due, _ = step(record, {}, 70, notify.UNKNOWN)
-        self.assertEqual(due, [], "never reported without a reading")
-        self.assertEqual(step(record, {OFF: at(75)}, 75)[2], [OFF])
+        for minutes in (45, 70, 300):
+            record, due, _ = step(record, {}, minutes, notify.UNKNOWN, silent_since={OFF: at(40)})
+            self.assertEqual(due, [], "never reported without a reading")
+            record = notify.memory(notify.dump_memory(record))
+        # Offline for 40 minutes before the gap.
+        record, _, new = step(record, {OFF: at(305)}, 310)
+        self.assertEqual(new, [])
+        self.assertEqual(step(record, {OFF: at(305)}, 324)[2], [])
+        record, _, new = step(record, {OFF: at(305)}, 325)
+        self.assertEqual((new, record["seen"], record["silent"]), ([OFF], {}, {}))
+
+    def test_time_not_running_does_not_count_but_a_reload_loses_nothing(self):
+        record, _, _ = step(notify.memory(None), {OFF: at(0)}, 0, run_started=at(-5))
+        for minutes in range(5, 35, 5):
+            record, _, _ = step(record, {OFF: at(0)}, minutes, run_started=at(-5))
+        self.assertEqual(record["seen"], {OFF: at(30)})
+        # Reloaded at 32: the reading is still the one of 0.
+        self.assertEqual(step(record, {OFF: at(0)}, 60, run_started=at(32))[2], [OFF])
+        # Restarted at 200: 30 minutes were seen before, 30 more are needed.
+        after, _, new = step(record, {OFF: at(201)}, 202, run_started=at(200))
+        self.assertEqual(new, [])
+        self.assertEqual(step(after, {OFF: at(201)}, 230, run_started=at(200))[2], [])
+        self.assertEqual(step(after, {OFF: at(201)}, 231, run_started=at(200))[2], [OFF])
+        # The sensor is silent first after the restart.
+        after, _, _ = step(record, {}, 202, notify.UNKNOWN, silent_since={OFF: at(200)}, run_started=at(200))
+        self.assertEqual(after["silent"], {OFF: at(30)})
+
+    def test_waiting_problems_do_not_write_the_store_at_every_check(self):
+        record, _, _ = step(notify.memory(None), {OFF: at(0)}, 0)
+        self.assertEqual(notify.dump_memory(step(record, {OFF: at(0)}, 3)[0]), notify.dump_memory(record))
+        silent, _, _ = step(record, {}, 10, notify.UNKNOWN)
+        self.assertEqual(notify.dump_memory(step(silent, {}, 500, notify.UNKNOWN)[0]), notify.dump_memory(silent))
+
+    def test_a_reported_offline_device_is_not_changed_by_a_gap(self):
+        record, _, _ = step(notify.memory(None), {OFF: at(-90)}, 0)
+        record, due, new = step(record, {}, 100, notify.UNKNOWN)
+        self.assertEqual((due, new, record["silent"]), ([OFF], [], {}))
+        record, due, new = step(record, {OFF: at(200)}, 200)
+        self.assertEqual((due, new, record["since"]), ([OFF], [], {OFF: at(-90)}))
+
+    def test_a_new_entity_id_moves_everything_remembered(self):
+        old, new = "low_battery:sensor.x", "low_battery:sensor.y"
+        record, _, _ = step(notify.memory(None), {old: None, LOW: None}, 0, sources={old: ["sensor.x"], LOW: ["sensor.a"]},
+                            registry={"sensor.x": "1", "sensor.a": "2", "sensor.other": "3"})
+        self.assertEqual(record["entities"], {"sensor.x": "1", "sensor.a": "2"})
+        record["pending"] = {"a": {"items": [old], "failures": 0, "at": None}}
+        moved = notify.rename(record, {"sensor.x": "sensor.y", "sensor.a": "sensor.x"})
+        self.assertEqual((moved["notified"], moved["pending"]["a"]["items"]), ([LOW, new], [new]))
+        self.assertEqual((moved["sources"], moved["entities"]),
+                         ({new: ["sensor.y"], LOW: ["sensor.x"]}, {"sensor.y": "1", "sensor.x": "2"}))
+        self.assertEqual(step(moved, {new: None, LOW: None}, 1)[1:], ([LOW, new], []))
 
     def test_the_hour_counts_from_a_good_reading_and_needs_one_to_end(self):
         record, _, _ = step(notify.memory(None), {LOW: None}, 0)
@@ -129,11 +177,11 @@ class FollowUpTest(unittest.TestCase):
     BATTERY = {"device_class": "battery", "unit_of_measurement": "%"}
     LINK = {"device_class": "connectivity"}
 
-    def check(self, item, states, sources=(), entries=None, devices=("d",)):
+    def check(self, item, states, sources=(), entries=None, devices=("d",), registered=()):
         states = {key: Obj(state=value, attributes=attrs) for key, (value, attrs) in states.items()}
         entries = {"sensor.a": Obj(device_id="d"), "sensor.b": Obj(device_id="d"), "binary_sensor.l": Obj(device_id="d")} if entries is None else entries
         devices = {key: object() for key in devices}
-        return model.follow_up(item, list(sources), model.details(devices, entries, states, 20), devices, entries, states)
+        return model.follow_up(item, list(sources), model.details(devices, entries, states, 20), devices, entries, states, registered)
 
     def test_offline(self):
         source = ["binary_sensor.l"]
@@ -159,7 +207,8 @@ class FollowUpTest(unittest.TestCase):
         item = "low_battery:sensor.x"
         self.assertEqual(self.check(item, {"sensor.x": ("90", self.BATTERY)}), model.FINE)
         self.assertEqual(self.check(item, {"sensor.x": ("unknown", {})}), model.UNKNOWN)
-        self.assertEqual(self.check(item, {}), model.MISSING)
+        self.assertEqual(self.check(item, {}), model.MISSING, "never registered: it may only be late")
+        self.assertEqual(self.check(item, {}, registered={"sensor.x": "1"}), model.GONE, "removed from the registry")
         self.assertEqual(self.check(item, {}, entries={"sensor.x": Obj(device_id=None)}), model.UNKNOWN)
         self.assertEqual(self.check(item, {}, entries={"sensor.x": Obj(device_id=None, disabled_by="user")}), model.GONE)
 

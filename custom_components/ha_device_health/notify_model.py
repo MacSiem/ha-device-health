@@ -9,7 +9,9 @@ after it stays clear for CLEAR_AFTER, so a device that flaps is reported once.
 
 No reading is not a recovery (5.4.4): while the state is missing, unknown or
 unavailable a reported problem stays reported and listed. Only a good reading
-starts the hour, and only a removed device or sensor ends it without one.
+starts the hour, and only a removed device or sensor ends it without one. A
+problem not reported yet does not get closer to OFFLINE_AFTER while there is no
+reading. Every state and event is in docs/device-health-backend-contract.md.
 """
 import re
 from datetime import timedelta
@@ -19,9 +21,11 @@ EVENTS = ("offline", "low_battery")
 DEFAULT_SETTINGS = {"events": {"offline": True, "low_battery": True}, "persistent": True, "notify_services": []}
 OFFLINE_AFTER = timedelta(minutes=60)
 CLEAR_AFTER = timedelta(minutes=60)
-# A sensor that is neither registered nor has a state (for example one from YAML
+# A sensor that was never registered and has no state (for example one from YAML
 # that was deleted) is dropped after this long; until then it may only be late.
 MISSING_AFTER = timedelta(hours=24)
+# How often the last offline reading of a problem not reported yet is saved.
+SEEN_STEP = timedelta(minutes=4)
 # A phone whose notify action failed is tried again this long after each failure,
 # then given up; one whose action does not exist yet waits until it does.
 RETRY_AFTER = (timedelta(minutes=5), timedelta(minutes=15), timedelta(minutes=60))
@@ -91,7 +95,7 @@ def memory(stored):
     def names(value):
         return sorted({item for item in value if isinstance(item, str)}) if isinstance(value, list) else []
 
-    raw_sources = stored.get("sources")
+    raw_sources, raw_entities = stored.get("sources"), stored.get("entities")
     raw_pending = stored.get("pending")
     pending = {}
     for service, value in (raw_pending.items() if isinstance(raw_pending, dict) else ()):
@@ -104,10 +108,16 @@ def memory(stored):
         "since": times("since"),
         "cleared": times("cleared"),
         "missing": times("missing"),
+        # Offline, not reported yet: the last known reading, and since when there is none.
+        "seen": times("seen"),
+        "silent": times("silent"),
         "notified": names(stored.get("notified")),
         # The entities that reported each problem.
         "sources": {item: names(value) for item, value in raw_sources.items() if isinstance(item, str)}
         if isinstance(raw_sources, dict) else {},
+        # Their entity registry IDs, which stay the same when an entity ID changes.
+        "entities": {item: value for item, value in raw_entities.items() if isinstance(item, str) and isinstance(value, str)}
+        if isinstance(raw_entities, dict) else {},
         # Phones that did not get a reported problem yet.
         "pending": pending,
         # A user closed the notification: it stays closed until something new is reported.
@@ -123,8 +133,11 @@ def dump_memory(record):
         "since": times("since"),
         "cleared": times("cleared"),
         "missing": times("missing"),
+        "seen": times("seen"),
+        "silent": times("silent"),
         "notified": sorted(record["notified"]),
         "sources": {item: sorted(value) for item, value in sorted(record["sources"].items())},
+        "entities": dict(sorted(record["entities"].items())),
         "pending": {service: {"items": sorted(value["items"]), "failures": value["failures"],
                               "at": value["at"].isoformat() if value["at"] else None}
                     for service, value in sorted(record["pending"].items())},
@@ -132,24 +145,68 @@ def dump_memory(record):
     }
 
 
-def plan(record, problems, now, config, readings=None, sources=None, settled=True):
+def rename(record, renames):
+    """The same memory after entity IDs changed (old: new)."""
+    if not renames:
+        return record
+
+    def item(value):
+        kind, key = value.split(":", 1)
+        return f"{kind}:{renames.get(key, key)}"
+
+    def items(values):
+        return sorted({item(value) for value in values})
+
+    return {
+        **record,
+        **{key: {item(name): value for name, value in record[key].items()}
+           for key in ("since", "cleared", "missing", "seen", "silent")},
+        "notified": items(record["notified"]),
+        "sources": {item(name): sorted({renames.get(value, value) for value in values})
+                    for name, values in record["sources"].items()},
+        "entities": {renames.get(key, key): value for key, value in record["entities"].items()},
+        "pending": {service: {**value, "items": items(value["items"])} for service, value in record["pending"].items()},
+    }
+
+
+def _without_reading(record, item, back, run_started):
+    """How long there was no reading before this one, which holds since back."""
+    start, seen = record["silent"].get(item), record["seen"].get(item)
+    if start is None and seen is not None and run_started is not None and seen < run_started:
+        start = seen  # Home Assistant or Device Health was not running.
+    return max(back - start, timedelta(0)) if start is not None else timedelta(0)
+
+
+def plan(record, problems, now, config, readings=None, sources=None, settled=True,
+         registry=None, silent_since=None, run_started=None):
     """Decide what to do for the current problems.
 
     problems maps an item ("offline:<device>" or "low_battery:<device>") to
     the time it started, if known. readings says what is known about remembered
     items that are not problems now (FINE, UNKNOWN, MISSING or GONE); without an
     entry nothing is known. settled is False shortly after a start, when a
-    missing sensor may only be late. Returns (new_record, due, new_items):
+    missing sensor may only be late. registry maps entity IDs to registry IDs;
+    silent_since says when the sensors of an offline item stopped reporting;
+    run_started is when Device Health started: nothing was seen before it since
+    the last saved reading. Returns (new_record, due, new_items):
     due are the items to show now (sorted), new_items the ones never reported
     in this run of problems; only new items send a notification.
     """
-    readings, sources = readings or {}, sources or {}
-    since, cleared, missing = {}, {}, {}
+    readings, sources, registry, silent_since = readings or {}, sources or {}, registry or {}, silent_since or {}
+    since, cleared, missing, seen, silent = {}, {}, {}, {}, {}
     notified = set(record["notified"])
     for item, started in problems.items():
         known = record["since"].get(item)
+        waits = item.startswith("offline:") and item not in notified
+        if known is not None and waits:
+            known += _without_reading(record, item, min(started or now, now), run_started)
         # Any problem reading ends the hour of being fine, also one not yet due.
         since[item] = min(value for value in (known, started, now) if value is not None)
+        if waits and now - since[item] < OFFLINE_AFTER:
+            last = record["seen"].get(item)
+            fresh = (last is not None and item not in record["silent"] and now - last < SEEN_STEP
+                     and (run_started is None or last >= run_started))
+            seen[item] = last if fresh else now
     waiting = set()
     for item in (set(record["since"]) | notified) - set(problems):
         reading = readings.get(item, UNKNOWN)
@@ -172,6 +229,14 @@ def plan(record, problems, now, config, readings=None, sources=None, settled=Tru
             # Nothing known: what was known before stays as it was.
             if item in record["since"]:
                 since[item] = record["since"][item]
+                if item.startswith("offline:") and item not in notified:
+                    last = record["seen"].get(item)
+                    if item in record["silent"]:
+                        silent[item] = record["silent"][item]
+                    elif last is not None and run_started is not None and last < run_started:
+                        silent[item] = last
+                    else:
+                        silent[item] = min(max(silent_since.get(item) or now, last or since[item]), now)
             if item in record["cleared"]:
                 cleared[item] = record["cleared"][item]
             elif item in notified:
@@ -187,9 +252,15 @@ def plan(record, problems, now, config, readings=None, sources=None, settled=Tru
     new_items = sorted(due - notified)
     notified |= due
     kept = set(since) | notified
+    kept_sources = {item: value for item, value in {**record["sources"], **sources}.items() if item in kept and value}
+    tracked = {entity_id for value in kept_sources.values() for entity_id in value}
+    tracked |= {key for key in (item.split(":", 1)[1] for item in kept) if "." in key}
+    entities = {**record["entities"], **registry}
     return {
         "since": since, "cleared": cleared, "missing": missing, "notified": sorted(notified),
-        "sources": {item: value for item, value in {**record["sources"], **sources}.items() if item in kept and value},
+        "seen": {item: value for item, value in seen.items() if item not in notified}, "silent": silent,
+        "sources": kept_sources,
+        "entities": {entity_id: entities[entity_id] for entity_id in tracked if entity_id in entities},
         "pending": prune_pending(record["pending"], notified, config),
         "dismissed": record["dismissed"],
     }, sorted(due), new_items

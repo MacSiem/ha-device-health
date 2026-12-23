@@ -105,7 +105,7 @@ test('a small card does not load forever when the device list fails, and reads i
 });
 
 test('the full card: a failed read, damaged settings and no access have their own sentences', async () => {
-  for (const [error, admin, words] of [[new Error('timeout'), true, /could not be checked\. The card tries again by itself/], [fail('invalid_policy'), true, /settings are damaged.*\.storage/],
+  for (const [error, admin, words] of [[new Error('timeout'), true, /could not be checked\. The card tries again by itself/], [fail('invalid_policy'), true, /settings are damaged.*Open “Feature access” below/],
     [fail('invalid_policy'), false, /damaged\. Ask an administrator to repair them/], [fail('unauthorized'), false, /Diagnostics access is unavailable/]]) {
     const x = await setup({ admin, answers: { 'ha_device_health/access': error } });
     try {
@@ -228,7 +228,7 @@ test('keyboard focus stays on, or next to, the control that was used', async () 
     assert.match(String(focused()), /access-manage/);
     // Focus the user moved elsewhere is not taken back.
     const outside = x.dom.window.document.createElement('button'); x.dom.window.document.body.append(outside);
-    press('.dh-notify-open'); outside.focus(); await flush();
+    press('.dh-notify-close'); press('.dh-notify-open'); outside.focus(); await flush();
     assert.equal(x.dom.window.document.activeElement, outside);
   } finally { x.close(); }
 });
@@ -280,4 +280,147 @@ test('the README and the changelog quote what the card says', () => {
   assert.doesNotMatch(readme + SOURCE, /(?<!menu )Ustawienia → /, 'Polish: "w menu Ustawienia → …"');
   assert.doesNotMatch(readme + changelog + SOURCE, /Settings → Repairs/);
   assert.doesNotMatch(readme, /integration deletes both/);
+});
+
+// Second review.
+const entry = (extra = {}) => ({ entry_id: 'e', domain: 'ha_device_health', source: 'user', state: 'not_loaded', disabled_by: 'user', ...extra });
+const member = { diagnostics: { visible: false, read: false } };
+
+test('disabled integration after a restart: the card stays closed and follows what happens to the entry', async () => {
+  for (const [language, admin, words] of [['pl', false, /nie jest załadowana\. Poproś administratora/], ['en', true, /not loaded\. In Settings → Devices & services/]]) {
+    const x = await setup({ language, admin, components: ['config'], answers: { 'config_entries/get': [entry()] } });
+    try {
+      assert.match(x.q('.access-container').textContent.trim(), words);
+      assert.equal(x.q('.tabs'), null);
+      assert.deepEqual(x.calls.map(call => ({ ...call })), [{ type: 'config_entries/get', domain: 'ha_device_health' }], 'no registry read');
+      x.card.hass = { ...x.hass }; await flush();
+      assert.equal(x.calls.length, 1, 'not asked at every update');
+      // Enabled again: Home Assistant adds the domain to config.components.
+      x.card.hass = { ...x.hass, config: { ...x.hass.config, components: ['config', 'ha_device_health'] } }; await flush();
+      assert.equal(x.card._accessMode, 'ready'); assert.ok(x.q('.tabs'));
+    } finally { x.close(); }
+    const y = await setup({ language, admin, components: ['config'], config: { default_tab: 'batteries' }, answers: { 'config_entries/get': [entry()] } });
+    try {
+      await y.run(15000);
+      assert.equal(y.q('.tabs'), null, 'still disabled');
+      y.reply['config_entries/get'] = [];
+      await y.run(15000);
+      assert.ok(y.q('.tabs'), 'removed: the card on its own');
+      assert.match(y.q('.battery-name').textContent, /door/i, 'with its content');
+    } finally { y.close(); }
+  }
+});
+
+test('the card on its own opens as before; an entry that could not be asked for keeps it closed', async () => {
+  for (const answer of [[], [entry({ domain: 'other' })], [entry({ source: 'ignore' })], fail('unknown_command')]) {
+    const x = await setup({ admin: false, components: [], answers: { 'config_entries/get': answer } });
+    try { assert.equal(x.card._accessMode, 'legacy'); assert.ok(x.q('.tabs')); assert.ok(!x.calls.some(call => call.type.startsWith('ha_device_health/'))); } finally { x.close(); }
+  }
+  const x = await setup({ admin: false, components: [], answers: { 'config_entries/get': new Error('timeout') } });
+  try {
+    assert.match(x.q('.access-container').textContent, /could not be checked/); assert.equal(x.q('.tabs'), null);
+    x.reply['config_entries/get'] = [];
+    await x.run(15000);
+    assert.ok(x.q('.tabs'));
+  } finally { x.close(); }
+});
+
+test('not loaded comes before a missing entity in every size', async () => {
+  for (const variant of ['button', 'tile', 'compact', 'full']) {
+    const x = await setup({ language: 'pl', config: { variant, tap_target: 'more-info', tap_entity: 'binary_sensor.device_health_problem' }, answers: { 'ha_device_health/access': { status: 'not_loaded' } } });
+    try {
+      if (variant !== 'full') assert.equal(small(x)[1], 'Device Health nie jest załadowana');
+      assert.doesNotMatch(x.root.textContent.replace(/<style>[^]*?<\/style>/g, ''), /Nie znaleziono encji|Brak encji/);
+      assert.doesNotMatch(x.root.innerHTML, /Edytuj tę kartę/);
+    } finally { x.close(); }
+  }
+});
+
+const draftOf = async x => {
+  x.tab('alerts'); x.q('.dh-notify-open').click(); await flush();
+  const box = x.q('[data-notify-persistent]'); box.checked = false; box.dispatchEvent(new x.dom.window.Event('change'));
+};
+
+test('one failed access read changes nothing; the second closes the card; unsaved notification settings survive both', async () => {
+  const x = await setup();
+  try {
+    await draftOf(x);
+    x.reply['ha_device_health/access'] = new Error('access_timeout');
+    await x.card._refreshAccess(); await flush();
+    assert.equal(x.card._accessMode, 'ready'); assert.equal(x.q('[data-notify-persistent]').checked, false);
+    x.reply['ha_device_health/access'] = active();
+    await x.card._refreshAccess();
+    x.reply['ha_device_health/access'] = new Error('access_timeout');
+    await x.card._refreshAccess(); await flush();
+    assert.equal(x.card._accessMode, 'ready', 'a good read in between starts again');
+    await x.card._refreshAccess(); await flush();
+    assert.equal(x.card._accessMode, 'error'); assert.equal(x.q('.tabs'), null);
+    x.reply['ha_device_health/access'] = active();
+    await x.run(15000);
+    assert.equal(x.q('[data-notify-persistent]').checked, false);
+    // Another account never sees them.
+    x.card.hass = { ...x.hass, user: { id: 'other', is_admin: true } }; await flush();
+    assert.equal(x.card._notifyDraft, null);
+  } finally { x.close(); }
+});
+
+test('an answer that denies access, and a failed read before an action, close the card at once', async () => {
+  for (const [error, strict] of [[fail('unauthorized'), false], [fail('invalid_policy'), false], [new Error('access_timeout'), true]]) {
+    const x = await setup();
+    try {
+      x.reply['ha_device_health/access'] = error;
+      assert.equal(await x.card._refreshAccess(strict), false); await flush();
+      assert.equal(x.card._accessMode, 'error');
+    } finally { x.close(); }
+  }
+  assert.equal(SOURCE.split("this._accessMode !== 'legacy' && !await this._refreshAccess(true)").length, 5, 'history and automations');
+});
+
+test('saving feature access keeps focus and unsaved notification settings when the change event comes first', async () => {
+  let x;
+  x = await setup({ answers: { 'ha_device_health/policy/set': async () => {
+    // As the backend: the event is sent before the answer.
+    x.reply['ha_device_health/access'] = active({ revision: 1 }); x.notify(); await flush(); return { revision: 1 };
+  } } });
+  try {
+    await draftOf(x);
+    x.q('.access-manage').click(); await flush();
+    const save = x.q('.access-save'); save.focus(); save.click(); await flush(); await flush();
+    assert.match(String(x.root.activeElement?.className), /access-manage/);
+    assert.equal(x.q('[data-notify-persistent]').checked, false);
+  } finally { x.close(); }
+});
+
+test('typing user IDs without diagnostics access: an update keeps the caret', async () => {
+  const x = await setup({ answers: { 'config/auth/list': new Error('no'), 'ha_device_health/access': active({ features: member }) } });
+  try {
+    x.q('.access-manage').click(); await flush();
+    const select = x.q('[data-access-rule="history-read"]');
+    select.value = 'selected_users'; select.dispatchEvent(new x.dom.window.Event('change'));
+    const field = x.q('[data-access-users="history-read"]');
+    field.focus(); field.value = 'abcdef'; field.setSelectionRange(2, 4);
+    x.card.hass = { ...x.hass };
+    const now = x.root.activeElement;
+    assert.deepEqual([now?.dataset.accessUsers, now?.value, now?.selectionStart, now?.selectionEnd], ['history-read', 'abcdef', 2, 4]);
+  } finally { x.close(); }
+});
+
+test('damaged access settings: an administrator saves them anew in the card, a member cannot', async () => {
+  const answers = { 'ha_device_health/access': fail('invalid_policy'), 'config_entries/get': [entry({ state: 'loaded', disabled_by: null })] };
+  const y = await setup({ admin: false, answers });
+  try { assert.equal(y.q('.access-manage'), null); assert.match(y.q('.access-container').textContent, /Ask an administrator/); } finally { y.close(); }
+  let x;
+  x = await setup({ answers: { ...answers, 'ha_device_health/policy/set': async () => { x.reply['ha_device_health/access'] = active({ revision: 1 }); return { revision: 1 }; } } });
+  try {
+    x.q('.access-manage').click(); await flush();
+    x.q('[data-access-rule="diagnostics-read"]').value = 'admin';
+    await x.run(15000);
+    assert.equal(x.q('[data-access-rule="diagnostics-read"]').value, 'admin', 'the next failed read keeps the choices');
+    x.q('.access-save').click(); await flush();
+    const sent = x.calls.find(call => call.type === 'ha_device_health/policy/set');
+    assert.deepEqual([sent.entry_id, sent.revision, sent.policy.features.diagnostics.read.mode], ['e', 0, 'admin']);
+    assert.equal(x.card._accessMode, 'ready'); assert.ok(x.q('.tabs'));
+    x.reply['ha_device_health/access'] = active({ revision: 2 }); x.notify(); await flush();
+    assert.equal(x.card._access.revision, 2, 'subscribed again');
+  } finally { x.close(); }
 });

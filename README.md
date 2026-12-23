@@ -248,7 +248,21 @@ shown greyed, with the reason ("Only an administrator can …") next to them.
 If the integration is added but not loaded (disabled, or its setup failed), the
 card stays closed: small sizes say "Unavailable · Device Health is not loaded",
 and the full card tells an administrator what to do and a household member to ask
-an administrator. It opens again by itself when the integration is back.
+an administrator. It opens again by itself when the integration is back. This also
+holds after a restart of Home Assistant with the integration disabled, when the card
+comes from its own Dashboard download: the card asks Home Assistant whether Device
+Health is still added. If you removed the integration, the card works on its own.
+One failed check of access does not close an open card; a second one in a row does.
+
+If the file with the access settings is damaged (not valid JSON), Home Assistant sets
+it aside as `….access.corrupt.…` and Device Health brings the settings back from its
+own copy. Without a copy, or when the file can be read but its content is not valid,
+access stays closed for everyone, and the card asks an administrator to open
+**Feature access** and save the settings again. A new installation has no settings
+file, which is not damage; a file that is simply gone, with no copy and nothing set
+aside, looks the same, so access then starts with the defaults. Damaged settings without a copy
+do not come back when you remove and add the integration: the new one starts with
+the defaults, so save them again first.
 
 If you remove the integration, its settings are kept: adding Device Health again
 brings back the feature access and notification settings. To delete them, see
@@ -266,21 +280,27 @@ box. Nothing to set up: no blueprint and no YAML.
   install) it is still one notification, listing the first 10 and "…and N more".
 - **What counts as a problem.** The same as the totals: a device that is offline
   (all of its connection sensors say disconnected) for more than 60 minutes, the
-  card's default offline alert time, so short drops are not reported; and a
+  card's default offline alert time, so short drops are not reported. Time
+  without a reading, for example while a network controller or Home Assistant is
+  down, does not count towards the 60 minutes, but the time before it does. And a
   battery at or below the **Low battery threshold** from the integration options
   (default 20 %). Both are on by default.
 - **No reading is not a repair.** While a reported device or battery is missing,
   unknown or unavailable, it stays on the list. It leaves the list after a good
-  reading, or when the device or its sensor is removed from Home Assistant.
+  reading, or when the device or its sensor is removed from Home Assistant. Only a
+  sensor without a unique ID (for example from YAML) stays for 24 hours after it
+  disappears, because it may just be late. Changing an entity ID changes nothing.
 - **No repeats.** A problem is reported once. A device that keeps going offline
   and back, or a battery around the threshold, is not reported again until it has
   been fine for an hour. If it comes back sooner, the Home Assistant notification
-  lists it again, without a new message to phones.
+  lists it again, without a new message to phones: a low battery at once, an
+  offline device after it has been offline for 60 minutes again.
 - **After a restart.** Home Assistant clears its notifications on a restart. Device
   Health then shows the problems that still last again, without a message to
   phones. A sensor that has not reported yet stays on the list until its first
   good reading. A notification you closed stays closed, also after a restart,
-  until there is a new problem.
+  until there is a new problem, also one found while the Home Assistant
+  notification was turned off.
 - **Who sees it.** Every Home Assistant user can see the notification in Home
   Assistant with the device names, also a household member without diagnostics
   access in the card. If that is a problem, turn off **Notification in Home
@@ -306,8 +326,9 @@ blueprintów i YAML. Jedno powiadomienie w Home Assistant wymienia wszystkie
 urządzenia wymagające uwagi: urządzenia offline dłużej niż 60 minut i z niską
 baterią (próg z opcji integracji, domyślnie 20 %). Powiadomienie jest zastępowane,
 a nie dublowane, i znika, gdy wszystko jest w porządku. Brak odczytu (encji nie
-ma, jest nieznana lub niedostępna) nie oznacza naprawy: urządzenie zostaje na
-liście. Ten sam problem nie jest zgłaszany ponownie. Po restarcie Home Assistant
+ma, jest nieznana lub niedostępna) nie oznacza naprawy: zgłoszone urządzenie
+zostaje na liście, a czas bez odczytu nie liczy się do 60 minut offline. Ten sam
+problem nie jest zgłaszany ponownie. Po restarcie Home Assistant
 powiadomienie z problemami, które nadal trwają, wraca bez wiadomości na telefony;
 zamknięte przez Ciebie wróci dopiero przy nowym problemie.
 Powiadomienie w Home Assistant z nazwami urządzeń widzi każdy użytkownik Home
@@ -468,8 +489,8 @@ addresses or alert history from this implementation.
 
 The optional integration keeps these files in the `.storage` folder of the Home
 Assistant configuration: the feature access settings (with the IDs of selected
-users), the notification settings with a list of reported problems (device and
-entity IDs, no names), and a record of the dashboard resource it created.
+users) and a copy of them, the notification settings with a list of reported
+problems (device and entity IDs, no names), and a record of the dashboard resource it created.
 Removing the integration deletes only that record. The feature access settings
 (`ha_device_health.recovery`) and the notification file
 (`ha_device_health.notifications`) stay, so that adding Device Health again

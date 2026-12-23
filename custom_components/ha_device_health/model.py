@@ -79,7 +79,7 @@ def details(devices, entries, states, threshold=20):
 # What is known about a remembered problem that is not measured right now (5.4.4).
 FINE = 'fine'          # A real good reading.
 UNKNOWN = 'unknown'    # No reading: missing state, unknown, unavailable. Never "fixed".
-MISSING = 'missing'    # No reading and no registration: gone only after a long wait.
+MISSING = 'missing'    # No reading and never registered: gone only after a long wait.
 GONE = 'gone'          # The device, or the sensor that reported the problem, was removed.
 
 
@@ -101,10 +101,11 @@ def problem_sources(items, entries, states, threshold=20):
     return {item: sorted(value) for item, value in found.items()}
 
 
-def follow_up(item, sources, facts, devices, entries, states):
+def follow_up(item, sources, facts, devices, entries, states, registered=()):
     """FINE, UNKNOWN, MISSING or GONE for a remembered item that is not a problem now.
 
-    sources are the entities that reported it; facts is the result of details().
+    sources are the entities that reported it; facts is the result of details();
+    registered are the remembered entities that were in the entity registry.
     """
     kind, key = item.split(':', 1)
     connections, _, batteries = facts
@@ -122,7 +123,9 @@ def follow_up(item, sources, facts, devices, entries, states):
         if entry is not None and (getattr(entry, 'disabled_by', None) or getattr(entry, 'device_id', None) in devices):
             return GONE  # Turned off, or now counted as its device.
         if state is None:
-            return UNKNOWN if entry is not None else MISSING
+            if entry is not None:
+                return UNKNOWN
+            return GONE if key in registered else MISSING
         if key in batteries:
             return FINE
         return UNKNOWN if is_source(key, state) else GONE

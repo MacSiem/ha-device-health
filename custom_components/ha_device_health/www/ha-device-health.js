@@ -2397,6 +2397,8 @@ const createPanelToolbar = () => {
 };
 // HA_PANEL_TOOLBAR_END
 
+// Answers of the integration, not failed reads.
+const DH_ACCESS_ANSWERS = ['unauthorized', 'invalid_policy', 'not_loaded'];
 const DH_ACCESS_RETRY_MS = 15000, DH_REGISTRY_RETRY_MS = 30000;
 // One element across redraws: tag, id, classes and data-*, never its state.
 const _dhNodeKey = node => [node.localName, node.id, ...[...node.classList].filter(name => name !== 'active').sort(),
@@ -2982,18 +2984,55 @@ class HADeviceHealth extends HTMLElement {
     const components = this._hass?.config?.components;
     const active = Array.isArray(components) ? components.includes('ha_device_health') : this._accessMode !== 'legacy';
     const changed = !this._accessSession || !this._sameReadSession(this._accessSession, session);
+    const previous = this._accessSession;
     this._accessSession = session;
+    // Unsaved notification settings stay with the administrator who chose them.
+    if (previous && (previous.userId !== session.userId || previous.admin !== session.admin || previous.instance !== session.instance)) this._forgetNotifyDraft();
     if (!active) {
-      if (this._accessMode !== 'legacy') this._invalidateAccess('legacy');
+      if (this._accessMode === 'legacy' && !Array.isArray(components)) return;
+      if (this._withoutBackend && !changed) return;
+      this._withoutBackend = true;
+      // Without a connection there is nobody to ask.
+      if (this._hass.connection && typeof this._hass.callWS === 'function') { this._invalidateAccess('pending'); this._readEntry(); }
+      else if (this._accessMode !== 'legacy') this._invalidateAccess('legacy');
       return;
     }
-    if (changed || this._accessMode === 'legacy') {
+    if (changed || this._withoutBackend || this._accessMode === 'legacy') {
+      this._withoutBackend = false;
       this._invalidateAccess('pending');
       this._subscribeAccess();
     }
   }
 
+  // 5.4.4: Home Assistant names only loaded integrations in config.components. One
+  // that is disabled is missing there after a restart, exactly like one that was
+  // never installed, so its entry is asked for. Every user may read that list.
+  async _readEntry() {
+    const hass = this._hass, session = this._readSession(hass), epoch = this._accessEpoch;
+    const current = () => this.isConnected && epoch === this._accessEpoch && this._sameReadSession(session, this._readSession());
+    let timer, entries;
+    try {
+      const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('access_timeout')), 5000); });
+      entries = await Promise.race([Promise.resolve().then(() => hass.callWS({type:'config_entries/get', domain:DH_DOMAIN})), deadline]);
+    } catch (error) {
+      if (error?.code !== 'unknown_command') { if (current()) this._accessFailed(error); return; }
+    } finally { clearTimeout(timer); }
+    if (!current()) return;
+    if (Array.isArray(entries) && entries.some(entry => entry?.domain === DH_DOMAIN && entry.source !== 'ignore')) {
+      if (this._accessMode !== 'not_loaded') { this._invalidateAccess('not_loaded'); this._render(); }
+      // Removed later: the card on its own opens again.
+      clearTimeout(this._accessRetryTimer);
+      this._accessRetryTimer = setTimeout(() => { this._accessRetryTimer = null; if (this.isConnected) this._readEntry(); }, DH_ACCESS_RETRY_MS);
+      return;
+    }
+    this._invalidateAccess('legacy');
+    this._loadRegistries();
+    this._subscribeRegistryUpdates();
+    this._render();
+  }
+
   async _subscribeAccess() {
+    if (this._withoutBackend) return this._readEntry();
     const connection = this._hass?.connection, session = this._readSession(), epoch = this._accessEpoch;
     try {
       if (!this.isConnected || connection?.connected !== true || typeof connection.subscribeMessage !== 'function') throw new Error('offline');
@@ -3017,8 +3056,14 @@ class HADeviceHealth extends HTMLElement {
   // by itself. Access stays closed meanwhile.
   _accessFailed(error) {
     if (error?.code === 'not_loaded') { this._setNotLoaded(); return; }
-    this._invalidateAccess('error');
-    this._accessError = ['unauthorized', 'invalid_policy'].includes(error?.code) ? error.code : 'failed';
+    const reason = ['unauthorized', 'invalid_policy'].includes(error?.code) ? error.code : 'failed';
+    if (this._accessMode === 'error' && this._accessError === reason) {
+      // The same answer again: settings being repaired on screen stay.
+      this._accessUnsubscribe?.(); this._accessUnsubscribe = null;
+      this._stopAccessPolling();
+      clearTimeout(this._accessRetryTimer);
+    } else this._invalidateAccess('error');
+    this._accessError = reason;
     if (this.isConnected) this._accessRetryTimer = setTimeout(() => {
       this._accessRetryTimer = null;
       if (this.isConnected && this._accessMode === 'error') this._subscribeAccess();
@@ -3109,6 +3154,11 @@ class HADeviceHealth extends HTMLElement {
     this._alertHistory = [];
     this._alertEpisodes.clear();
     this._acknowledgedAlerts.clear();
+    this._notifyStatus = '';
+    this._accessMissed = false;
+  }
+
+  _forgetNotifyDraft() {
     this._notifyDraft = null;
     this._notifyServices = null;
     this._notifyStatus = '';
@@ -3119,8 +3169,11 @@ class HADeviceHealth extends HTMLElement {
     return this._accessMode === 'ready' && this._access?.features?.[feature]?.[operation] === true;
   }
 
-  async _refreshAccess() {
+  // strict: before an action. Otherwise one failed read in a row does not close
+  // the card; the next one, 10 seconds later, does.
+  async _refreshAccess(strict = false) {
     if (this._accessMode === 'legacy' || this._accessMode === 'absent') return true;
+    if (this._withoutBackend) return false;
     const hass = this._hass, session = this._readSession(hass), epoch = this._accessEpoch;
     try {
       const access = await this._readAccess(hass, session);
@@ -3140,6 +3193,9 @@ class HADeviceHealth extends HTMLElement {
       if (oldAccess && changed) {
         this._invalidateAccess('pending', false);
       }
+      if (access.can_manage !== true) this._forgetNotifyDraft();
+      if (this._accessMode === 'error') this._accessPolicy = null; // Repaired elsewhere.
+      this._accessMissed = false;
       this._access = access;
       this._accessMode = 'ready';
       if (!this._accessPollingConnection) this._startAccessPolling(hass.connection);
@@ -3152,13 +3208,22 @@ class HADeviceHealth extends HTMLElement {
       } else if (oldAccess?.totals !== access.totals && this._isSmall()) this._render();
       return true;
     } catch (error) {
-      if (epoch === this._accessEpoch && this._sameReadSession(session, this._readSession())) this._accessFailed(error);
+      if (epoch !== this._accessEpoch || !this._sameReadSession(session, this._readSession())) return false;
+      if (!strict && this._accessMode === 'ready' && !this._accessMissed && !DH_ACCESS_ANSWERS.includes(error?.code)) this._accessMissed = true;
+      else this._accessFailed(error);
       return false;
     }
   }
 
+  // Damaged access settings: an administrator can save them anew.
+  _repairsAccess() { return this._accessMode === 'error' && this._accessError === 'invalid_policy' && this._hass?.user?.is_admin === true; }
+
+  _managesAccess() {
+    return this._repairsAccess() || (this._accessMode === 'ready' && this._access?.can_manage === true && this._hass?.user?.is_admin === true && Boolean(this._access.entry_id));
+  }
+
   _renderAccessManagement() {
-    if (this._accessMode !== 'ready' || this._access?.can_manage !== true || this._hass?.user?.is_admin !== true || !this._access.entry_id) return '';
+    if (!this._managesAccess()) return '';
     const pl = this._lang === 'pl';
     if (!this._accessPolicy) return `<button type="button" class="access-manage">${pl ? 'Dostęp do funkcji' : 'Feature access'}</button>${this._accessPolicyError ? `<p role="alert">${_esc(this._accessPolicyError)}</p>` : ''}`;
     const names = pl ? {diagnostics:'Diagnostyka',history:'Historia',actions:'Akcje',visible:'Widoczność',read:'Odczyt',execute:'Wykonanie',inherit:'Domyślne',household:'Domownicy',admin:'Administratorzy',selected_users:'Wybrani użytkownicy'} : {diagnostics:'Diagnostics',history:'History',actions:'Actions',visible:'Visibility',read:'Read',execute:'Execute',inherit:'Default',household:'Household',admin:'Administrators',selected_users:'Selected users'};
@@ -3194,15 +3259,17 @@ class HADeviceHealth extends HTMLElement {
   }
 
   async _openAccessManagement() {
-    const hass = this._hass, session = this._readSession(), epoch = this._accessEpoch, entryId = this._access?.entry_id;
-    if (this._accessOpening || hass?.user?.is_admin !== true || this._access?.can_manage !== true || !entryId) return;
+    const hass = this._hass, session = this._readSession(), epoch = this._accessEpoch;
+    if (this._accessOpening || !this._managesAccess()) return;
     this._accessOpening = true;
     try {
       const users = Promise.resolve().then(() => hass.callWS({type:'config/auth/list'})).then(list => Array.isArray(list)
         ? list.filter(user => user && typeof user.id === 'string' && !user.system_generated && user.is_active !== false)
           .map(user => ({id:user.id, name:String(user.name || user.username || user.id)})).sort((a, b) => a.name.localeCompare(b.name))
         : null, () => null);
-      const result = await hass.callWS({type:'ha_device_health/policy/get', entry_id:entryId}).finally(() => { this._accessOpening = false; });
+      const entryId = this._access?.entry_id || (await hass.callWS({type:'config_entries/get', domain:DH_DOMAIN})).find(entry => entry.domain === DH_DOMAIN && entry.state === 'loaded').entry_id;
+      this._accessEntryId = entryId;
+      const result = await hass.callWS({type:'ha_device_health/policy/get', entry_id:entryId});
       this._accessUsers = await users;
       if (epoch !== this._accessEpoch || !this._sameReadSession(session, this._readSession())) return;
       if (!result?.policy?.features || !Number.isInteger(result.revision)) throw new Error('invalid_policy');
@@ -3211,14 +3278,14 @@ class HADeviceHealth extends HTMLElement {
     } catch (_) {
       if (epoch !== this._accessEpoch || !this._sameReadSession(session, this._readSession())) return;
       this._accessPolicyError = this._lang === 'pl' ? 'Nie udało się odczytać ustawień dostępu.' : 'Could not read access settings.';
-    }
+    } finally { this._accessOpening = false; }
     this._render();
   }
 
   async _saveAccessManagement() {
-    const hass = this._hass, session = this._readSession(), epoch = this._accessEpoch, entryId = this._access?.entry_id;
+    const hass = this._hass, session = this._readSession(), epoch = this._accessEpoch, entryId = this._accessEntryId;
     // One save at a time: a second tap while it runs sends nothing.
-    if (this._accessSaving || hass?.user?.is_admin !== true || this._access?.can_manage !== true || !entryId || !this._accessPolicy) return;
+    if (this._accessSaving || !this._managesAccess() || !entryId || !this._accessPolicy) return;
     this._accessSaving = true;
     this._pendingFocus = this._focusSpot();
     for (const button of this.shadowRoot.querySelectorAll('.access-save')) button.disabled = true;
@@ -3251,8 +3318,9 @@ class HADeviceHealth extends HTMLElement {
     try {
       await hass.callWS({type:'ha_device_health/policy/set',entry_id:entryId,revision:this._accessPolicy.revision,policy:{schema:1,features}});
       if (epoch !== this._accessEpoch || !this._sameReadSession(session, this._readSession())) return;
-      this._invalidateAccess('pending', false);
-      await this._refreshAccess();
+      const repaired = this._accessMode === 'error';
+      this._invalidateAccess('pending', repaired);
+      await (repaired ? this._subscribeAccess() : this._refreshAccess());
     } catch (_) {
       if (epoch !== this._accessEpoch || !this._sameReadSession(session, this._readSession())) return;
       this._accessPolicyError = this._lang === 'pl' ? 'Nie zapisano ustawień. Sprawdź uprawnienia i odczytaj aktualne ustawienia ponownie.' : 'Settings were not saved. Check permissions and reload the current settings.';
@@ -3266,8 +3334,8 @@ class HADeviceHealth extends HTMLElement {
     if (this._accessMode === 'pending') return pl ? 'Sprawdzanie dostępu…' : 'Checking access…';
     if (this._accessMode === 'not_loaded') return this._notLoadedMessage();
     if (this._accessMode === 'error' && this._accessError === 'invalid_policy') return this._hass?.user?.is_admin === true
-      ? (pl ? 'Zapisane ustawienia dostępu do funkcji są uszkodzone, dlatego dostęp jest zamknięty. Usuń plik „ha_device_health.….access” z folderu .storage w konfiguracji Home Assistant i uruchom Home Assistant ponownie. Dostęp wróci do ustawień domyślnych.'
-        : 'The saved feature access settings are damaged, so access is closed. Delete the file “ha_device_health.….access” from the .storage folder of the Home Assistant configuration and restart Home Assistant. Access returns to the defaults.')
+      ? (pl ? 'Zapisane ustawienia dostępu do funkcji są uszkodzone, dlatego dostęp jest zamknięty. Otwórz poniżej „Dostęp do funkcji”, sprawdź reguły i zapisz je ponownie.'
+        : 'The saved feature access settings are damaged, so access is closed. Open “Feature access” below, check the rules and save them again.')
       : (pl ? 'Ustawienia dostępu są uszkodzone. Poproś administratora o ich naprawę.' : 'The access settings are damaged. Ask an administrator to repair them.');
     if (this._accessMode === 'error' && this._accessError !== 'unauthorized') return pl ? 'Nie udało się sprawdzić dostępu. Karta sama spróbuje ponownie.' : 'Access could not be checked. The card tries again by itself.';
     return pl ? 'Dostęp do diagnostyki jest niedostępny.' : 'Diagnostics access is unavailable.';
@@ -3295,7 +3363,8 @@ class HADeviceHealth extends HTMLElement {
   // it works gets it back afterwards; one that is gone hands it to its neighbour.
   _focusSpot() {
     const root = this.shadowRoot, active = root.activeElement, doc = this.ownerDocument;
-    if (active) return {tag:active.localName, key:_dhNodeKey(active), index:[...root.querySelectorAll(active.localName)].filter(node => _dhNodeKey(node) === _dhNodeKey(active)).indexOf(active), names:[...active.classList]};
+    if (active) return {tag:active.localName, key:_dhNodeKey(active), index:[...root.querySelectorAll(active.localName)].filter(node => _dhNodeKey(node) === _dhNodeKey(active)).indexOf(active), names:[...active.classList],
+      ...(active.localName === 'textarea' ? {caret:[active.selectionStart, active.selectionEnd, active.selectionDirection], scroll:active.scrollTop} : {})};
     return !doc.activeElement || doc.activeElement === doc.body ? this._pendingFocus || null : null;
   }
 
@@ -3309,8 +3378,12 @@ class HADeviceHealth extends HTMLElement {
     if (!target) for (const [name, selectors] of Object.entries(DH_FOCUS_NEXT)) {
       if (spot.names.includes(name)) { target = selectors.map(selector => root.querySelector(selector)).find(usable) || null; break; }
     }
-    if (target) target.focus({preventScroll:true});
-    else if (node?.disabled) this._pendingFocus = spot;
+    if (target) {
+      target.focus({preventScroll:true});
+      if (target === node && spot.caret) { target.setSelectionRange(...spot.caret); target.scrollTop = spot.scroll; }
+    }
+    // Also while access is being checked: the controls come back after it.
+    else if (node?.disabled || this._accessMode === 'pending') this._pendingFocus = spot;
   }
 
   _stopRegistryUpdates() {
@@ -3661,12 +3734,12 @@ class HADeviceHealth extends HTMLElement {
       const merged = Object.fromEntries(members.ids.map(id => [id, []]));
       let count = 0, queries = 0, rejected = 0, result;
       for (let cursor = start; cursor < end; cursor += 86400000) {
-        if (this._accessMode !== 'legacy' && !await this._refreshAccess()) return;
+        if (this._accessMode !== 'legacy' && !await this._refreshAccess(true)) return;
         if (!current()) return;
         const response = await hass.callWS({type:'history/history_during_period',start_time:new Date(cursor-1).toISOString(),
           end_time:new Date(Math.min(end,cursor+86400000)).toISOString(),entity_ids:members.ids,
           include_start_time_state:false,significant_changes_only:false,minimal_response:false,no_attributes:false});
-        if (this._accessMode !== 'legacy' && !await this._refreshAccess()) return;
+        if (this._accessMode !== 'legacy' && !await this._refreshAccess(true)) return;
         if (!current()) return;
         if (!response || typeof response !== 'object' || Array.isArray(response)) throw new Error('invalid_history_shape');
         queries++;
@@ -4793,7 +4866,7 @@ class HADeviceHealth extends HTMLElement {
     try {
       const results = [];
       for (const automation of dialog.automations) {
-        if (this._accessMode !== 'legacy' && !await this._refreshAccess()) return;
+        if (this._accessMode !== 'legacy' && !await this._refreshAccess(true)) return;
         if (!isCurrent()) return;
         const existed = Boolean(this._hass?.states?.[automation.entityId]);
         try {
@@ -4822,7 +4895,7 @@ class HADeviceHealth extends HTMLElement {
 
       let reload = null;
       if (results.some((result) => result.ok)) {
-        if (this._accessMode !== 'legacy' && !await this._refreshAccess()) return;
+        if (this._accessMode !== 'legacy' && !await this._refreshAccess(true)) return;
         if (!isCurrent()) return;
         try {
           await this._hass.callService('automation', 'reload', {}, undefined, false);
@@ -4969,7 +5042,8 @@ class HADeviceHealth extends HTMLElement {
     let summary = dhSummary(this._hass, this._config, this._smallData());
     // 5.4.4: an entity chosen for this card that no longer exists. Compact shows the
     // whole text; button and tile a short line with the text in the tooltip.
-    const missing = this._missingEntity(), compact = this._layout?.variant === 'compact';
+    // Not loaded explains more: the entities are gone because of it.
+    const missing = this._accessMode === 'not_loaded' ? null : this._missingEntity(), compact = this._layout?.variant === 'compact';
     if (missing) summary = {...summary, ...(compact ? {notice:missing.long} : {secondary:missing.line}), state:summary.state === 'error' ? 'error' : 'warn'};
     let html = LAYOUT.renderSummary(this._layout, summary, _esc);
     if (missing && !compact) html = html.replace('data-hat-open ', `data-hat-open title="${_esc(missing.long)}" aria-description="${_esc(missing.long)}" `);
@@ -4996,7 +5070,7 @@ class HADeviceHealth extends HTMLElement {
 
   // The full size: one line above the card. The small sizes carry it themselves.
   _syncMissingEntity() {
-    const root = this.shadowRoot, text = this._hass && !this._isSmall() ? this._missingEntity()?.long : '';
+    const root = this.shadowRoot, text = this._hass && !this._isSmall() && this._accessMode !== 'not_loaded' ? this._missingEntity()?.long : '';
     let note = root.querySelector('[data-dh-missing-entity]');
     if (!text) { note?.remove(); return; }
     if (!note) {
@@ -6978,6 +7052,7 @@ ${_FAMILY_RECORD_CSS}
     this._familyNavWidth = null;
     this._cancelDeviceHistory('not_checked',true);
     if (this._accessMode !== 'legacy') this._invalidateAccess('pending');
+    this._forgetNotifyDraft();
     if (this._historyConnection?.removeEventListener) {
       this._historyConnection.removeEventListener('ready',this._historyReadyHandler);
       this._historyConnection.removeEventListener('disconnected',this._historyDisconnectHandler);
