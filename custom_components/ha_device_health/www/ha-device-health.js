@@ -558,7 +558,7 @@ function _renderLocalSupport(t, panel = false) { return ''
   + '</div>'; }
 const _LOCAL_SUPPORT_KEY = 'ha-device-health-support-dismissed';
 function _localSupportDismissed() { try { return localStorage.getItem(_LOCAL_SUPPORT_KEY) === '1'; } catch (_) { return false; } }
-function _bindLocalSupportDismiss(root) { root.querySelector('.support-dismiss')?.addEventListener('click', () => { try { localStorage.setItem(_LOCAL_SUPPORT_KEY, '1'); } catch (_) {} root.querySelector('.donate-section[data-source="own-card"]')?.remove(); }); }
+function _bindLocalSupportDismiss(root) { root.querySelector('.support-dismiss')?.addEventListener('click', event => { try { localStorage.setItem(_LOCAL_SUPPORT_KEY, '1'); } catch (_) {} _dhDismiss(root, root.querySelector('.donate-section[data-source="own-card"]'), event.currentTarget); }); }
 function _localIntroDismissed() {
   try { return localStorage.getItem(_LOCAL_INTRO_KEY) === '1'; } catch(e) { return false; }
 }
@@ -577,8 +577,45 @@ function _bindLocalIntroDismiss(root) {
   button.addEventListener('click', event => {
     event.stopPropagation();
     try { localStorage.setItem(_LOCAL_INTRO_KEY, '1'); } catch(e) {}
-    button.closest('.intro-banner')?.remove();
+    _dhDismiss(root, button.closest('.intro-banner'), button);
   });
+}
+// 5.4.4: a control that goes away hands keyboard focus to the next one in the card.
+function _dhDismiss(root, node, button) {
+  const focused = root.activeElement === button;
+  const controls = [...root.querySelectorAll('button,select,input,summary')].filter(item => item === button || (!item.disabled && !item.closest('[hidden],[inert]') && !node?.contains(item)));
+  const at = controls.indexOf(button), next = controls[at + 1] || controls[at - 1];
+  node?.remove();
+  if (focused) next?.focus({preventScroll:true});
+}
+// 5.4.4: one press does one thing. A held Enter key presses a button once, and a
+// second tap on the same spot right after an action reaches neither that button
+// again nor what has appeared under the finger. Shared by all cards on the page:
+// a tap on a small card goes on in the window it opens.
+const DH_ONCE_MS = 600, DH_ONCE_PX = 24;
+const DH_ONCE = '[data-hat-open],[data-close],[data-add],[data-undo],[data-reconcile],[data-cancel],[data-device-dashboard-footer] button,'
+  + '.access-manage,.access-save,.access-cancel,.access-retry,.dh-notify-open,.dh-notify-save,.dh-notify-test,.dh-notify-close,'
+  + '.background-alerts-generate,.automation-dialog-cancel,.automation-dialog-create,.alert-dismiss,.alert-undo,.intro-dismiss,.support-dismiss,.registry-retry';
+let dhLastPress = null;
+function dhPressOnce(target) {
+  target.addEventListener('keydown', event => {
+    if (event.repeat && event.key === 'Enter' && event.composedPath()[0]?.closest?.('button,summary,a[href]')) event.preventDefault();
+  }, true);
+  const second = event => {
+    const last = dhLastPress;
+    // detail is 0 for a click made with the keyboard or by a program.
+    return Boolean(last && event.detail > 0 && last.event !== event && event.timeStamp - last.event.timeStamp < DH_ONCE_MS
+      && Math.abs(event.clientX - last.x) <= DH_ONCE_PX && Math.abs(event.clientY - last.y) <= DH_ONCE_PX
+      // A small card may have its own double tap.
+      && !(last.open && event.composedPath()[0]?.closest?.('[data-hat-open]')));
+  };
+  // A list opens on mousedown already.
+  target.addEventListener('mousedown', event => { if (second(event)) event.preventDefault(); }, true);
+  target.addEventListener('click', event => {
+    if (second(event)) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+    const node = event.detail > 0 && event.composedPath()[0]?.closest?.(DH_ONCE);
+    if (node) dhLastPress = {event, x:event.clientX, y:event.clientY, open:node.matches('[data-hat-open]')};
+  }, true);
 }
 /* ============================================================ */
 
@@ -2057,15 +2094,15 @@ function createDashboardPlacementV53({host, getHass, getCardConfig,
     });
   }
   const messages = {
-    select: ['Choose an existing dashboard.', 'Wybierz istniejący dashboard.'],
+    select: ['Choose an existing dashboard.', 'Wybierz istniejący pulpit.'],
     loading: ['Loading…', 'Wczytywanie…'],
     ready: ['Preview only. Add saves this card to the selected place.', 'To podgląd. Dodaj zapisze kartę w wybranym miejscu.'],
     saving: ['Saving once and checking the result…', 'Jednorazowy zapis i sprawdzanie wyniku…'],
-    confirmed: ['Save confirmed. Undo is available while nobody changes this dashboard.', 'Zapis potwierdzony. Cofnij jest dostępne, dopóki nikt nie zmieni tego dashboardu.'],
+    confirmed: ['Save confirmed. Undo is available while nobody changes this dashboard.', 'Zapis potwierdzony. Cofnij jest dostępne, dopóki nikt nie zmieni tego pulpitu.'],
     undone: ['Original configuration restored and confirmed.', 'Przywrócenie pierwotnej konfiguracji potwierdzone.'],
-    conflict: ['Dashboard changed. Nothing was overwritten. Reopen to review the current version.', 'Dashboard zmienił się. Niczego nie nadpisano. Otwórz ponownie, aby sprawdzić bieżącą wersję.'],
+    conflict: ['Dashboard changed. Nothing was overwritten. Reopen to review the current version.', 'Pulpit zmienił się. Niczego nie nadpisano. Otwórz ponownie, aby sprawdzić bieżącą wersję.'],
     unconfirmed: ['Save unconfirmed. Do not repeat Add. Check the result using read only.', 'Zapis niepotwierdzony. Nie powtarzaj Dodaj. Sprawdź wynik przez sam odczyt.'],
-    error: ['Cannot load or compare the dashboard. Reopen to review it.', 'Nie można wczytać lub porównać dashboardu. Otwórz ponownie, aby go sprawdzić.'],
+    error: ['Cannot load or compare the dashboard. Reopen to review it.', 'Nie można wczytać lub porównać pulpitu. Otwórz ponownie, aby go sprawdzić.'],
     readonly: ['Read-only here: YAML, strategy, occupied Panel or unsupported layout. Use the native HA editor.', 'Tutaj tylko odczyt: YAML, strategia, zajęty Panel lub nieobsługiwany układ. Użyj natywnego edytora HA.'],
     previewerror: ['Card preview unavailable. Add is disabled.', 'Podgląd karty jest niedostępny. Dodaj jest wyłączone.']
   };
@@ -2085,11 +2122,11 @@ function createDashboardPlacementV53({host, getHass, getCardConfig,
     const s = session;
     if (!s || !dialog || !current(s)) return;
     const q = selector => dialog.querySelector(selector);
-    q('h2').textContent = text('Add to dashboard', 'Dodaj do dashboardu');
-    q('[data-label-dashboard]').textContent = text('Dashboard', 'Dashboard');
+    q('h2').textContent = text('Add to dashboard', 'Dodaj do pulpitu');
+    q('[data-label-dashboard]').textContent = text('Dashboard', 'Pulpit');
     q('[data-label-view]').textContent = text('View', 'Widok'); q('[data-label-section]').textContent = text('Section', 'Sekcja');
     q('[data-preview-label]').textContent = text('Card preview (destination layout may resize it)', 'Podgląd karty (układ miejsca docelowego może zmienić rozmiar)');
-    q('[data-limit]').textContent = (cancelledWrite ? text('A previous save was cancelled while pending and may have completed. Inspect the dashboard in HA before another Add. ', 'Poprzedni zapis anulowano w trakcie i mógł się zakończyć. Przed kolejnym Dodaj sprawdź dashboard w HA. ') : '') + text('You can undo this addition until this window closes.', 'Możesz cofnąć dodanie karty do zamknięcia tego okna.');
+    q('[data-limit]').textContent = (cancelledWrite ? text('A previous save was cancelled while pending and may have completed. Inspect the dashboard in HA before another Add. ', 'Poprzedni zapis anulowano w trakcie i mógł się zakończyć. Przed kolejnym Dodaj sprawdź pulpit w HA. ') : '') + text('You can undo this addition until this window closes.', 'Możesz cofnąć dodanie karty do zamknięcia tego okna.');
     q('[role=status]').textContent = text(...messages[s.status]);
     const selected = s.dashboards.findIndex(d => d.url_path === s.target);
     options(q('[data-dashboard]'), [['',text('Choose…','Wybierz…')],...s.dashboards.map((d,i)=>[String(i),d.title])], selected < 0 ? '' : selected);
@@ -2106,7 +2143,7 @@ function createDashboardPlacementV53({host, getHass, getCardConfig,
     q('[data-reconcile]').textContent = text('Check result (read only)','Sprawdź wynik (tylko odczyt)');
     q('[data-reconcile]').hidden = !s.tx || !!s.tx.confirmed; q('[data-reconcile]').disabled = running || s.writing;
     q('[data-cancel]').textContent = text('Cancel','Anuluj');
-    const native = q('[data-native]'); native.textContent = text('Open dashboard in Home Assistant','Otwórz dashboard w Home Assistant');
+    const native = q('[data-native]'); native.textContent = text('Open dashboard in Home Assistant','Otwórz pulpit w Home Assistant');
     native.hidden = s.target === undefined;
     native.setAttribute('href', s.target === undefined ? '/lovelace' : `/${s.target || 'lovelace'}`);
   }
@@ -2155,7 +2192,7 @@ dialog[data-ha-tools-placement]{box-sizing:border-box;width:min(640px,calc(100vw
         if (!current(s, intent)) return;
         if (!Array.isArray(result)) throw Error('invalid_dashboards');
         const mode = getHass()?.panels?.lovelace?.config?.mode;
-        const list = mode === 'storage' || mode === 'yaml' ? [{url_path:null,title:text('Default dashboard','Domyślny dashboard'),mode}] : [];
+        const list = mode === 'storage' || mode === 'yaml' ? [{url_path:null,title:text('Default dashboard','Domyślny pulpit'),mode}] : [];
         for (const d of result) if (object(d) && typeof d.url_path === 'string' && pathOK(d.url_path) && !list.some(v=>v.url_path===d.url_path)) {
           list.push({url_path:d.url_path,title:typeof d.title === 'string' ? d.title : d.url_path,mode:d.mode});
         }
@@ -2433,18 +2470,21 @@ const _dhNodeKey = node => [node.localName, node.id, ...[...node.classList].filt
   ...[...node.attributes].filter(attr => attr.name.startsWith('data-') && attr.name !== 'data-record-state')
     .map(attr => attr.name + '=' + attr.value)].join(' ');
 // Where keyboard focus goes when its control is gone or no longer usable.
+const _dhUsable = node => Boolean(node && !node.disabled && !node.closest('[inert],[hidden]'));
 const DH_FOCUS_NEXT = {
   'pagination-prev':['.pagination-next'], 'pagination-next':['.pagination-prev'], 'bat-prev':['.bat-next'], 'bat-next':['.bat-prev'],
   'net-prev':['.net-next'], 'net-next':['.net-prev'], 'alert-prev':['.alert-next', '.page-size-selector'], 'alert-next':['.alert-prev', '.page-size-selector'],
   'alert-dismiss':['.alert-undo'], 'alert-undo':['.alert-dismiss'],
   'dh-notify-open':['.dh-notify input'], 'dh-notify-close':['.dh-notify-open'],
   'access-manage':['.access-policy select'], 'access-save':['.access-manage'], 'access-cancel':['.access-manage'],
+  'registry-retry':['.area-filter', '.tabs .active'], 'access-retry':['.access-manage', '.tabs .active'],
 };
 class HADeviceHealth extends HTMLElement {
   constructor() {
     super();
     this._lang = (navigator.language || '').startsWith('pl') ? 'pl' : 'en';
     this.attachShadow({ mode: "open" });
+    dhPressOnce(this);
     this._toolId = this.tagName.toLowerCase().replace('ha-', '');
     this._config = { ...HADeviceHealth.getStubConfig(), variant: "full" };
     this._hass = null;
@@ -3456,16 +3496,17 @@ class HADeviceHealth extends HTMLElement {
     return this._focusElsewhere() ? null : this._pendingFocus || null;
   }
 
+  _focusNeighbour(names) {
+    const name = Object.keys(DH_FOCUS_NEXT).find(item => names.includes(item));
+    return name && DH_FOCUS_NEXT[name].map(selector => this.shadowRoot.querySelector(selector)).find(_dhUsable) || null;
+  }
+
   _restoreFocus(spot) {
     const root = this.shadowRoot;
     this._pendingFocus = null;
     if (!spot || root.activeElement || this._focusElsewhere()) return;
-    const usable = node => node && !node.disabled && !node.closest('[inert],[hidden]');
     const node = [...root.querySelectorAll(spot.tag)].filter(item => _dhNodeKey(item) === spot.key)[spot.index];
-    let target = usable(node) ? node : null;
-    if (!target) for (const [name, selectors] of Object.entries(DH_FOCUS_NEXT)) {
-      if (spot.names.includes(name)) { target = selectors.map(selector => root.querySelector(selector)).find(usable) || null; break; }
-    }
+    const target = _dhUsable(node) ? node : this._focusNeighbour(spot.names);
     if (target) {
       target.focus({preventScroll:true});
       if (target === node && spot.caret) { target.setSelectionRange(...spot.caret); target.scrollTop = spot.scroll; }
@@ -5203,6 +5244,7 @@ class HADeviceHealth extends HTMLElement {
   _openFullDialog() {
     const title = dhSummary(this._hass, this._config, {available:false}).name;
     this._fullDialog = LAYOUT.openFullCardDialog(this, DH_TAG, LAYOUT.fullConfigFor(this._raw), {hass:this._hass, title, language:this._hass?.language});
+    if (this._guardedDialog !== this._fullDialog) { this._guardedDialog = this._fullDialog; dhPressOnce(this._fullDialog); }
     return true;
   }
 
@@ -6876,7 +6918,7 @@ ${_FAMILY_RECORD_CSS}
       if (node && !node.disabled) {
         node.focus({ preventScroll: true });
         try { if (selection && typeof node.setSelectionRange === 'function') node.setSelectionRange(...selection); } catch (_) {}
-      }
+      } else this._focusNeighbour([...active.classList])?.focus({ preventScroll: true });
     }
     for (const [spot, top, left] of scrolled) { const node = find(spot); if (node) { node.scrollTop = top; node.scrollLeft = left; } }
     for (const [node, top, left] of outer) {
@@ -7203,13 +7245,13 @@ ${_FAMILY_RECORD_CSS}
     const footer=document.createElement('footer'); footer.dataset.deviceDashboardFooter='';
     footer.innerHTML=`<style>footer{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 16px}button,select{min-height:44px;font:inherit;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:8px} :focus-visible{outline:3px solid var(--primary-color);outline-offset:2px}</style><label><select data-device-dashboard-variant></select></label><button type="button" data-device-dashboard-add></button>`;
     const select=footer.querySelector('select');
-    select.setAttribute('aria-label',this._lang==='pl'?'Wariant karty na dashboardzie':'Dashboard card variant');
+    select.setAttribute('aria-label',this._lang==='pl'?'Wariant karty na pulpicie':'Dashboard card variant');
     // The same four sizes as the card editor (5.4.3).
     const variantLabels=this._lang==='pl'?{button:'Przycisk',tile:'Kafelek',compact:'Kompaktowa',full:'Pełna'}:{button:'Button',tile:'Tile',compact:'Compact',full:'Full'};
     for (const variant of LAYOUT.VARIANTS) { const option=document.createElement('option');option.value=variant;option.textContent=variantLabels[variant];select.append(option); }
     select.value=this._placementVariantV53||'compact';
     select.addEventListener('change',()=>{this._placementVariantV53=select.value;this._placementGuardV53?.observe();});
-    const button=footer.querySelector('button');button.textContent=this._lang==='pl'?'Dodaj do mojego dashboardu':'Add to my dashboard';
+    const button=footer.querySelector('button');button.textContent=this._lang==='pl'?'Dodaj do mojego pulpitu':'Add to my dashboard';
     button.addEventListener('click',()=>{
       if (!this._placementAllowedV53()) return;
       const guard=this._placementIdentityV53();

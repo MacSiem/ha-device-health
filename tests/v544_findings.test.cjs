@@ -465,3 +465,17 @@ test('devices are read again at once when access opens again after a failed read
     assert.doesNotMatch(x.q('.hat-l-value').textContent, /Loading|Could not read/);
   } finally { x.close(); }
 });
+
+test('Polish texts of "Add to my dashboard" and its window say "pulpit"', async () => {
+  const x = await setup({ language: 'pl', answers: { 'lovelace/dashboards/list': [{ url_path: 'dom-owy', title: 'Dom', mode: 'storage' }] } });
+  try {
+    x.hass.panels = { lovelace: { config: { mode: 'storage' } } }; x.tab('alerts');
+    const button = x.q('[data-device-dashboard-footer] button');
+    assert.equal(button.textContent, 'Dodaj do mojego pulpitu');
+    assert.equal(x.q('[data-device-dashboard-footer] select').getAttribute('aria-label'), 'Wariant karty na pulpicie');
+    button.click(); await flush();
+    const text = x.card.querySelector('[data-ha-tools-placement]').textContent.replace(/<style>.*?<\/style>/gs, '').replace(/dialog\[data-ha-tools-placement\][^]*?\}\s*(?=Dodaj)/, '');
+    for (const part of ['Dodaj do pulpitu', 'Pulpit', 'Wybierz istniejący pulpit.', 'Domyślny pulpit', 'Otwórz pulpit w Home Assistant']) assert.ok(text.includes(part), part);
+    assert.doesNotMatch(SOURCE, /'[^'\n]*[ąćęłńóśźż][^'\n]*\bdashboard/i);
+  } finally { x.close(); }
+});

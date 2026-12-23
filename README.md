@@ -139,7 +139,7 @@ jako **Integration**, uruchom Home Assistant ponownie i dodaj **Device Health**
 w menu Ustawienia → Urządzenia oraz usługi; konfiguracja nie zadaje pytań. (Tam,
 gdzie HACS pokazuje go jeszcze jako **Dashboard**, karta działa samodzielnie po
 odświeżeniu przeglądarki, a integrację można dodać później, patrz koniec
-następnej sekcji.) Integracja sama dodaje kartę do dashboardów: odśwież
+następnej sekcji.) Integracja sama dodaje kartę do pulpitów: odśwież
 przeglądarkę i dodaj `custom:ha-device-health`, także w widoku Sections.
 
 Bez HACS pobierz archiwum źródeł najnowszego
