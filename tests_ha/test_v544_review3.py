@@ -14,6 +14,7 @@ from unittest.mock import patch
 import pytest
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import CoreState
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util.file import WriteError
 
@@ -180,6 +181,82 @@ async def test_a_problem_found_while_a_slow_phone_answers_is_sent_after_it(start
         assert len(calls) == 2 and "Gate" in calls[1] and memory()["pending"] == {}
 
 
+async def test_a_message_that_arrived_just_before_a_stop_is_not_repeated(start, memory):  # noqa: F811
+    async with start(hall="5") as run:
+        await run.notifier.async_save_settings({"notify_services": ["phone"]})
+        write = run.notifier.store._async_write_data
+        writes = []
+
+        async def slow_disk(*args):
+            writes.append(True)
+            if len(writes) == 2:  # The answer of the phone.
+                await _work()
+            await write(*args)
+
+        with patch.object(run.notifier.store, "_async_write_data", slow_disk):
+            await run.notifier.async_evaluate()
+            while len(writes) < 2:
+                await asyncio.sleep(0)
+            assert len(run.phone) == 1
+            # What Home Assistant does first when it stops.
+            for task in list(run.hass._background_tasks):
+                task.cancel()
+            await _work()
+            await _work()
+        assert memory()["pending"] == {}
+
+
+async def test_a_phone_that_answers_while_a_check_saves_is_not_called_again(start, memory):  # noqa: F811
+    async with start(hall="5", porch="6") as run:
+        calls, answer, gate, held = [], asyncio.Event(), asyncio.Event(), []
+
+        async def slow(call):
+            calls.append(call.data["message"])
+            await answer.wait()
+
+        run.hass.services.async_register("notify", "slow", slow)
+        notifier = run.notifier
+        await notifier.async_save_settings({"notify_services": ["slow"]})
+        await _done(notifier.async_evaluate())
+        write = notifier.store.async_save
+
+        async def save(data):
+            await write(data)
+            if not held:
+                held.append(True)
+                await gate.wait()
+
+        with patch.object(notifier.store, "async_save", save):
+            run.level("sensor.porch_battery", "90")
+            check = asyncio.create_task(notifier.async_evaluate())
+            await _work()
+            assert held and not check.done()
+            answer.set()
+            await _work()
+            gate.set()
+            await _work()
+            assert check.done()
+            await check
+        assert len(calls) == 1 and memory()["pending"] == {}
+
+
+async def test_the_log_names_the_kind_of_error_and_only_debug_has_its_text(start, caplog):  # noqa: F811
+    async with start(hall="5") as run:
+        async def fails(call):
+            raise ValueError(f"cannot send {call.data['message']}")
+
+        run.hass.services.async_register("notify", "broken", fails)
+        await run.notifier.async_save_settings({"notify_services": ["broken"]})
+        caplog.set_level("DEBUG")
+        await _done(run.notifier.async_evaluate())
+        await _done(run.notifier.async_send_test())
+        ours = [item for item in caplog.records if item.name.endswith(".notifications")]
+        shown = [item for item in ours if item.levelname != "DEBUG"]
+        assert [item.getMessage() for item in shown] == ["Device Health could not send the notification to notify.broken: ValueError"] * 2
+        assert not any(item.exc_info for item in shown)
+        assert any(item.exc_info and "Hall" in str(item.exc_info[1]) for item in ours if item.levelname == "DEBUG")
+
+
 # --- Access settings ---------------------------------------------------------
 
 STRICT = {"schema": 1, "features": {"diagnostics": {"read": {"mode": "admin"}}}}
@@ -328,6 +405,64 @@ async def test_settings_are_not_saved_when_the_old_copy_cannot_go(access):
         # Nothing changed, and the same save works afterwards.
         assert json.loads(item.path.read_text())["data"] == {"policy": WIDE, "revision": 1}
         assert await item.save(STRICT, 1) == {"revision": 2} and await item.member_reads() is False
+
+
+@pytest.mark.parametrize("error", [WriteError("full"), OSError("full")])
+@pytest.mark.parametrize("before", ["none", "saved", "damaged"])
+async def test_settings_that_are_not_on_disk_are_not_reported_as_saved(access, before, error):
+    async def fail(*_args):
+        raise error
+
+    async with access() as item:
+        copy, revision, expected = item.folder / f"{DOMAIN}.recovery", 0, True
+        if before == "saved":
+            assert await item.save(WIDE, 0) == {"revision": 1}
+            revision = 1
+        if before == "damaged":
+            item.path.write_text("[]")
+            await item.reload()
+            expected = "invalid_policy"
+        with patch.object(item.data["store"], "_async_write_data", fail):
+            assert await item.save(STRICT, revision) == "not_saved"
+        # The previous rules apply, also later: the copy has no trace of the new ones.
+        assert await item.member_reads() == expected
+        assert item.issues()[0] is (before == "damaged"), "the repair stays until a confirmed save"
+        assert (json.loads(copy.read_text())["data"]["access"] == {"policy": WIDE, "revision": 1}) if before == "saved" else not copy.exists()
+        assert await item.save(STRICT, revision) == {"revision": revision + 1}
+        assert await item.member_reads() is False and item.issues() == (False, 0)
+
+
+async def test_a_save_while_home_assistant_stops_is_not_confirmed(access):
+    async with access() as item:
+        item.hass.set_state(CoreState.stopping)
+        try:
+            assert await item.save(STRICT, 0) == "not_saved"
+        finally:
+            item.hass.set_state(CoreState.running)
+        assert await item.member_reads() is True and not item.path.exists()
+
+
+async def test_a_copy_that_cannot_be_written_back_keeps_access_closed(access):
+    async def fail(*_args):
+        raise WriteError("full")
+
+    async with access() as item:
+        assert await item.save(STRICT, 0) == {"revision": 1}
+        item.path.write_text("{broken")
+        with patch.object(item.data["store"], "_async_write_data", fail):
+            assert await item.member_reads() == "invalid_policy"
+        assert await item.member_reads() is False
+
+
+async def test_an_ignored_repair_of_home_assistant_does_not_hide_ours(access):
+    async with access() as item:
+        item.path.write_text("{broken")
+        await item.reload()
+        assert item.issues() == (False, 1)
+        key = next(key for key in ir.async_get(item.hass).issues if key[0] == "homeassistant")
+        ir.async_ignore_issue(item.hass, *key, True)
+        await item.reload()
+        assert item.issues() == (True, 1)
 
 
 async def test_a_file_set_aside_long_ago_has_its_own_repair_until_saved(access):

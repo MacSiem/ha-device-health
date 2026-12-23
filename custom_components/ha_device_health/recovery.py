@@ -60,6 +60,19 @@ async def async_damaged(hass, access_store):
     return await hass.async_add_executor_job(check)
 
 
+async def async_save(store, data):
+    """Save and read back; whether data is really on disk.
+
+    Home Assistant only logs a failed write. The file is read in a worker thread.
+    """
+    try:
+        await store.async_save(data)
+        return await store.async_load() == data
+    except Exception:  # noqa: BLE001 - reported by the caller
+        _LOGGER.warning("Device Health could not write its settings", exc_info=True)
+        return False
+
+
 async def async_copy(access, recovery_store):
     """Keep a copy of valid access settings, for a damaged file and for adding Device Health again.
 
@@ -72,18 +85,48 @@ async def async_copy(access, recovery_store):
             return True
     except Exception:  # noqa: BLE001 - an unreadable copy is replaced
         _LOGGER.debug("Device Health replaces an unreadable copy of its access settings")
-    try:
-        await recovery_store.async_save(copy)
-        # Home Assistant only logs a failed write, so read it back.
-        if await recovery_store.async_load() == copy:
-            return True
-        _LOGGER.warning("Device Health could not save the copy of its access settings")
-    except Exception:  # noqa: BLE001 - the old copy goes instead
-        _LOGGER.warning("Device Health could not save the copy of its access settings", exc_info=True)
+    if await async_save(recovery_store, copy):
+        return True
+    _LOGGER.warning("Device Health could not save the copy of its access settings")
+    await async_delete_copy(recovery_store)
+    return False
+
+
+async def async_delete_copy(recovery_store):
     try:
         await recovery_store.async_remove()
     except Exception as err:
         raise CopyError("The old copy of the access settings could not be deleted") from err
+
+
+async def async_save_settings(access, access_store, recovery_store):
+    """Save new access settings and their copy; whether they apply now.
+
+    Otherwise the settings on disk stay as they were, and so does the copy: a
+    copy of settings that were not saved must not replace the real ones later.
+    """
+    try:
+        before = await access_store.async_load()
+    except Exception:  # noqa: BLE001 - damaged settings are being replaced
+        before = None
+    try:
+        kept = await recovery_store.async_load()
+    except Exception:  # noqa: BLE001 - an unreadable copy is replaced
+        kept = None
+    kept = kept.get("access") if isinstance(kept, dict) else None
+    try:
+        # The copy first: when an old one, which may allow more, can neither be
+        # updated nor deleted, nothing is saved.
+        await async_copy(access, recovery_store)
+        if await async_save(access_store, access):
+            return True
+        old = next((item for item in (before, kept) if valid_access(item)), None)
+        if old is None:
+            await async_delete_copy(recovery_store)
+        else:
+            await async_copy(old, recovery_store)
+    except CopyError:
+        _LOGGER.warning("Device Health could not update or delete the copy of its access settings", exc_info=True)
     return False
 
 

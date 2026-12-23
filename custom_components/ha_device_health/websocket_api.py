@@ -27,6 +27,9 @@ async def read_policy(data):
         # Missing file: the copy, if there is one (a damaged file is renamed by Home Assistant).
         if await recovery.async_restore(data['store'], data['recovery']):
             raw = await data['store'].async_load()
+            if raw is None:
+                # The copy could not be written back: closed, not the defaults.
+                raise ValueError('invalid_policy')
             _LOGGER.warning('Device Health restored its access settings from the copy')
         elif await recovery.async_damaged(data['store'].hass, data['store']):
             raise ValueError('invalid_policy')
@@ -166,17 +169,11 @@ async def set_policy(hass, connection, msg):
                 connection.send_error(msg['id'], 'conflict', 'Policy has changed')
                 return
             result = {'policy': policy, 'revision': current['revision'] + 1}
-            if data.get('recovery') is not None:
-                # First: when an old copy, which may allow more, can neither be
-                # updated nor deleted, nothing is saved.
-                try:
-                    await recovery.async_copy(result, data['recovery'])
-                except recovery.CopyError:
-                    _LOGGER.error('Device Health did not save the access settings: their old copy '
-                                  'could be neither updated nor deleted', exc_info=True)
-                    connection.send_error(msg['id'], 'not_saved', 'The settings were not saved')
-                    return
-            await data['store'].async_save(result)
+            # While Home Assistant stops, a write is put off and cannot be confirmed.
+            if hass.is_stopping or not await recovery.async_save_settings(result, data['store'], data['recovery']):
+                _LOGGER.error('Device Health did not save the access settings; the previous ones still apply')
+                connection.send_error(msg['id'], 'not_saved', 'The settings were not saved')
+                return
             ir.async_delete_issue(hass, DOMAIN, DAMAGED_ACCESS_ISSUE)
             async_dispatcher_send(hass, ACCESS_SIGNAL)
             connection.send_result(msg['id'], {'revision': result['revision']})

@@ -115,10 +115,10 @@ async def _async_check_access(hass, data):
     except Exception:  # noqa: BLE001 - access stays closed while they cannot be read
         _LOGGER.warning("Device Health could not read or copy its access settings", exc_info=True)
         return
-    # A file damaged just now already has an issue of Home Assistant itself.
+    # A file damaged just now already has an issue of Home Assistant itself; an ignored one is not seen.
     reported = f"storage_corruption_{data['store'].key}_"
-    if damaged and not any(domain == HOMEASSISTANT_DOMAIN and issue_id.startswith(reported)
-                           for domain, issue_id in ir.async_get(hass).issues):
+    if damaged and not any(domain == HOMEASSISTANT_DOMAIN and issue_id.startswith(reported) and not issue.dismissed_version
+                           for (domain, issue_id), issue in ir.async_get(hass).issues.items()):
         ir.async_create_issue(hass, DOMAIN, DAMAGED_ACCESS_ISSUE, is_fixable=False, severity=ir.IssueSeverity.ERROR,
                               translation_key=DAMAGED_ACCESS_ISSUE)
     else:

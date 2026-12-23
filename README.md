@@ -260,8 +260,10 @@ own copy. Without a copy, or when the file can be read but its content is not va
 access stays closed for everyone, and the card asks an administrator to open
 **Feature access** and save the settings again. **Settings → System → Repairs** says
 so too, until the settings are saved or the integration is removed. The copy always
-matches the settings: if it cannot be updated, it is deleted, and if that fails too, the
-card says "Settings were not saved" and nothing changes. A new installation has no settings
+matches the settings: if it cannot be updated, it is deleted. If the settings cannot be written
+to disk, or an old copy cannot be deleted, the previous settings stay in force; the card says
+"Settings were not saved. Check the free disk space and the Home Assistant log, then save again."
+and keeps your choices. A new installation has no settings
 file, which is not damage; a file that is simply gone, with no copy and nothing set
 aside, looks the same, so access then starts with the defaults. Damaged settings without a copy
 do not come back when you remove and add the integration: the new one starts with

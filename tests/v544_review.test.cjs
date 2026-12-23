@@ -282,6 +282,29 @@ test('the README and the changelog quote what the card says', () => {
   assert.doesNotMatch(readme, /integration deletes both/);
 });
 
+test('settings that could not be written: the reason, and the choices stay until they are saved', async () => {
+  for (const [language, text] of [['pl', 'Nie zapisano ustawień. Sprawdź wolne miejsce na dysku i log Home Assistanta, a potem zapisz ponownie.'],
+    ['en', 'Settings were not saved. Check the free disk space and the Home Assistant log, then save again.']]) {
+    const x = await setup({ language, answers: { 'ha_device_health/policy/set': fail('not_saved') } });
+    const alerts = () => x.all('.access-container [role=alert], .access-policy [role=alert]').map(item => item.textContent);
+    try {
+      x.q('.access-manage').click(); await flush();
+      x.q('[data-access-rule="history-read"]').value = 'admin';
+      x.q('.access-save').click(); await flush();
+      assert.ok(alerts().includes(text));
+      assert.equal(x.q('[data-access-rule="history-read"]').value, 'admin');
+      assert.equal(x.q('.access-save').disabled, false);
+      x.reply['ha_device_health/policy/set'] = { revision: 1 };
+      x.q('.access-save').click(); await flush();
+      const sent = x.calls.filter(call => call.type === 'ha_device_health/policy/set');
+      assert.deepEqual(sent.map(call => call.policy.features.history.read.mode), ['admin', 'admin']);
+      assert.ok(x.q('.access-manage') && !x.root.textContent.includes(text), 'saved: the message is gone');
+    } finally { x.close(); }
+  }
+  for (const name of ['README.md', 'CHANGELOG.md']) assert.ok(readFileSync(join(__dirname, '..', name), 'utf8').replace(/\s+/g, ' ')
+    .includes('Settings were not saved. Check the free disk space and the Home Assistant log, then save again.'), name);
+});
+
 // Second review.
 const entry = (extra = {}) => ({ entry_id: 'e', domain: 'ha_device_health', source: 'user', state: 'not_loaded', disabled_by: 'user', ...extra });
 const member = { diagnostics: { visible: false, read: false } };

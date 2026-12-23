@@ -307,8 +307,11 @@ class ProblemNotifier:
         if self._stopped or self.hass.is_stopping:
             return  # The next run sends what is still pending.
         # A phone called by an earlier check, also before a reload, has not answered yet:
-        # its result decides, and what is new for it is sent after that.
-        services = [service for service in services if service not in shared.sending]
+        # its result decides, and what is new for it is sent after that. One that
+        # answered while the memory was being saved is no longer pending, or waits.
+        pending = notify_model.memory((await self.async_load()).get("memory"))["pending"]
+        waiting = notify_model.retry_services(pending, due, now)
+        services = [service for service in services if service in waiting and service not in shared.sending]
         if not services:
             return
         title, text = notify_model.message(due, seen.names(due), self._levels, self._language())
@@ -316,15 +319,25 @@ class ProblemNotifier:
             # In the background: a phone that does not answer holds up nothing else,
             # and Home Assistant cancels it when it stops.
             self.hass.async_create_background_task(
-                self._async_deliver(service, title, text, now, record["pending"][service]["items"], retry=not new_items),
+                self._async_deliver(service, title, text, now, pending[service]["items"], retry=not new_items),
                 f"{DOMAIN}_notify_{service}")
 
     async def _async_deliver(self, service, title, text, now, items, *, retry):
-        """Send to one phone and remember the result; items are the problems it was missing."""
-        shared, later = self._shared, []
-        shared.sending.add(service)
+        """Send to one phone; items are the problems it was missing."""
+        self._shared.sending.add(service)
         try:
             result = await self._async_send_phones(title, text, [service], retry=retry)
+        except BaseException:
+            self._shared.sending.discard(service)
+            raise
+        # Not in the background: a stop of Home Assistant cancels that at once, and
+        # a message that arrived would be sent again after the start.
+        self.hass.async_create_task(self._async_remember(service, result, now, items), f"{DOMAIN}_notify_result")
+
+    async def _async_remember(self, service, result, now, items):
+        """Save what one phone answered."""
+        shared, later = self._shared, []
+        try:
             with shared.work():
                 # Read again: a check, a reload or new settings may have saved more since.
                 raw = await self.async_load()
@@ -436,7 +449,9 @@ class ProblemNotifier:
                 await self.hass.services.async_call("notify", service, {"title": title, "message": text}, blocking=True)
         except Exception as err:  # noqa: BLE001 - one phone must not stop the others
             if not limit.expired():
-                _LOGGER.warning("Device Health could not send the notification to notify.%s: %s", service, err)
+                # The text of the error may quote the message.
+                _LOGGER.warning("Device Health could not send the notification to notify.%s: %s", service, type(err).__name__)
+                _LOGGER.debug("Error of notify.%s", service, exc_info=True)
             elif not retry:  # One warning; the retries stay quiet.
                 _LOGGER.warning("Device Health: notify.%s did not answer within %s seconds", service, PHONE_TIMEOUT)
             return "failed"

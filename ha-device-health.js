@@ -3319,10 +3319,17 @@ class HADeviceHealth extends HTMLElement {
       await hass.callWS({type:'ha_device_health/policy/set',entry_id:entryId,revision:this._accessPolicy.revision,policy:{schema:1,features}});
       if (epoch !== this._accessEpoch || !this._sameReadSession(session, this._readSession())) return;
       const repaired = this._accessMode === 'error';
+      this._accessPolicyError = '';
       this._invalidateAccess('pending', repaired);
       await (repaired ? this._subscribeAccess() : this._refreshAccess());
-    } catch (_) {
+    } catch (error) {
       if (epoch !== this._accessEpoch || !this._sameReadSession(session, this._readSession())) return;
+      if (error?.code === 'not_saved') {
+        // Nothing changed on the server: the choices stay on screen, ready to save again.
+        this._accessPolicyError = this._lang === 'pl' ? 'Nie zapisano ustawień. Sprawdź wolne miejsce na dysku i log Home Assistanta, a potem zapisz ponownie.' : 'Settings were not saved. Check the free disk space and the Home Assistant log, then save again.';
+        this._render();
+        return;
+      }
       this._accessPolicyError = this._lang === 'pl' ? 'Nie zapisano ustawień. Sprawdź uprawnienia i odczytaj aktualne ustawienia ponownie.' : 'Settings were not saved. Check permissions and reload the current settings.';
       this._accessPolicy = null;
       this._render();
