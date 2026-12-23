@@ -46,7 +46,7 @@ async function withCard(config, run, setup = {}) {
       count: type => page.evaluate(type => window.calls.filter(item => item.includes(type)).length, type),
       dialog: () => page.evaluate(() => Boolean(document.querySelector('ha-tools-full-card-dialog-v1, [data-ha-tools-placement]') || window.card.shadowRoot.querySelector('.automation-dialog'))),
       // Enter held for about a second, as a keyboard repeats it.
-      async hold(selector) { await button(selector).focus(); for (let i = 0; i < 20; i += 1) { await page.keyboard.down('Enter'); await page.waitForTimeout(40); } await page.keyboard.up('Enter'); await page.waitForTimeout(150); },
+      async hold(selector, key = 'Enter') { await button(selector).focus(); for (let i = 0; i < 20; i += 1) { await page.keyboard.down(key); await page.waitForTimeout(40); } await page.keyboard.up(key); await page.waitForTimeout(150); },
       // Two taps on the same spot.
       async tapTwice(selector, gap) { const target = button(selector); await target.scrollIntoViewIfNeeded(); const box = await target.boundingBox(), at = [box.x + box.width / 2, box.y + box.height / 2]; await page.mouse.click(...at); await page.waitForTimeout(gap); await page.mouse.click(...at); await page.waitForTimeout(250); },
       // Milliseconds between the last two taps: as made (0) or as handled (1).
@@ -82,6 +82,11 @@ for (const [name, call, open] of SAVES) {
     return async () => { assert.equal(await x.count(call), 1); assert.equal(await x.count('policy/get'), before); }; }));
 }
 for (const variant of ['tile', 'button', 'compact']) {
+  test(`held space bar opens the card window, leaves it open and still works there (${variant})`, { skip, timeout: 60000 }, () => withCard({ variant }, async x => {
+    await x.hold('[data-hat-open]', 'Space'); assert.equal(await x.dialog(), true);
+    await x.page.keyboard.press('Space'); await x.page.waitForTimeout(150); assert.equal(await x.dialog(), false);
+    await x.button('[data-hat-open]').focus(); await x.page.keyboard.press('Space'); await x.page.waitForTimeout(150); assert.equal(await x.dialog(), true);
+  }));
   test(`held Enter opens the card window and leaves it open (${variant})`, { skip, timeout: 60000 }, () => withCard({ variant }, async x => { await x.hold('[data-hat-open]'); assert.equal(await x.dialog(), true); }));
   for (const gap of [250, 550]) test(`a second tap after ${gap} ms leaves the card window as it opened (${variant})`, { skip, timeout: 180000 }, () => secondTap({ variant }, async x => {
     // The small card lies where the window's close button appears.
@@ -94,6 +99,7 @@ test('held Enter leaves "Add to my dashboard" open in the Home Assistant dialog'
   const open = () => x.page.locator('ha-tools-device-dashboard-placement-dialog-v53 [data-ha-tools-placement]').count();
   await x.hold('[data-device-dashboard-footer] button'); assert.equal(await open(), 1);
   await x.page.keyboard.press('Enter'); await x.page.waitForTimeout(100); assert.equal(await open(), 0, 'a new press on Cancel closes it'); }, { native: true }));
+test('held space bar hides one alert', { skip, timeout: 60000 }, () => withCard({}, async x => { const left = () => x.page.locator('ha-device-health .alert-dismiss').count(); const before = await left(); await x.hold('.alert-dismiss', 'Space'); assert.equal(await left(), before - 1); }));
 test('held Enter hides one alert', { skip, timeout: 60000 }, () => withCard({}, async x => { const left = () => x.button('.alert-dismiss').page().locator('ha-device-health .alert-dismiss').count(); const before = await left(); await x.hold('.alert-dismiss'); assert.equal(await left(), before - 1); }));
 test('a second tap hides no other alert', { skip, timeout: 180000 }, () => secondTap({}, async x => { const left = () => x.page.locator('ha-device-health .alert-dismiss').count(); const before = await left(); await x.tapTwice('.alert-dismiss', 400); return async () => assert.equal(await left(), before - 1); }));
 for (const [name, selector, config, setup] of [['the tip', '.intro-dismiss', { show_help: true }], ['the support line', '.support-dismiss', { show_support: true }],

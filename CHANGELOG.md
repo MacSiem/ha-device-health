@@ -1,6 +1,6 @@
 # Changelog — Device Health
 
-## 5.4.4 (2026-12-23)
+## 5.4.4 (2026-12-24)
 
 **Changed**
 
@@ -56,7 +56,7 @@
 - The README says correctly what stays after removing the integration and how to delete it.
 - If setting up Device Health fails partway, it no longer leaves unfinished entities or a card resource behind.
 - Battery and signal values, status labels, the active tab and highlighted buttons have stronger contrast in the light and dark theme, so they are easy to read.
-- Holding Enter on a button acts once. Before, **Save** and **Save and send a test** in the notification settings ran again and again, also to phones, and a window opened with the keyboard closed at once.
+- Holding Enter on a button acts once. Before, **Save** and **Save and send a test** in the notification settings ran again and again, also to phones, and a window opened with the keyboard closed at once. The same goes for the space bar on a small card.
 - A second tap on the same spot within 0.6 seconds no longer saves or sends the test again, and no longer closes the window that a small card has just opened.
 - Keyboard focus moves to the next control after you close the tip or the support line, or retry the device list.
 - Polish: "Dodaj do mojego pulpitu" and its window say "pulpit", as Home Assistant does, instead of "dashboard".

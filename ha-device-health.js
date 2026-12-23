@@ -588,7 +588,7 @@ function _dhDismiss(root, node, button) {
   node?.remove();
   if (focused) next?.focus({preventScroll:true});
 }
-// 5.4.4: one press does one thing. A held Enter key presses a button once, and a
+// 5.4.4: one press does one thing. A held Enter key or space bar presses a button once, and a
 // second tap on the same spot right after an action reaches neither that button
 // again nor what has appeared under the finger. Shared by all cards on the page:
 // a tap on a small card goes on in the window it opens.
@@ -596,10 +596,20 @@ const DH_ONCE_MS = 600, DH_ONCE_PX = 24;
 const DH_ONCE = '[data-hat-open],[data-close],[data-add],[data-undo],[data-reconcile],[data-cancel],[data-device-dashboard-footer] button,'
   + '.access-manage,.access-save,.access-cancel,.access-retry,.dh-notify-open,.dh-notify-save,.dh-notify-test,.dh-notify-close,'
   + '.background-alerts-generate,.automation-dialog-cancel,.automation-dialog-create,.alert-dismiss,.alert-undo,.intro-dismiss,.support-dismiss,.registry-retry';
-let dhLastPress = null;
+let dhLastPress = null, dhSpaceDown = null;
 function dhPressOnce(target) {
   target.addEventListener('keydown', event => {
-    if (event.repeat && event.key === 'Enter' && event.composedPath()[0]?.closest?.('button,summary,a[href]')) event.preventDefault();
+    const node = event.composedPath()[0];
+    if (event.key === ' ' && !event.repeat) dhSpaceDown = node;
+    if (event.repeat && (event.key === 'Enter' || (event.key === ' ' && node !== dhSpaceDown)) && node?.closest?.('button,summary,a[href]')) event.preventDefault();
+  }, true);
+  // The space bar presses a button when it is released. A press that began on a small
+  // card must not press the button that has the focus in the window it opened.
+  target.addEventListener('keyup', event => {
+    const node = event.composedPath()[0];
+    if (event.key !== ' ') return;
+    if (dhSpaceDown !== node && node?.closest?.('button,summary')) event.preventDefault();
+    dhSpaceDown = null;
   }, true);
   const second = event => {
     const last = dhLastPress;
