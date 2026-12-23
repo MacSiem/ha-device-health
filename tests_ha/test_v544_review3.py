@@ -38,9 +38,11 @@ def _saving():
 
 
 async def _work(busy=_saving):
-    """Let everything run that does not wait for the clock; a slow disk gets up to a few seconds."""
-    for step in range(600):
-        if step >= 25 and not busy():
+    """Let everything run that does not wait for the clock: 25 quiet steps, after a slow disk (a few seconds at most)."""
+    quiet = 0
+    for _ in range(600):
+        quiet = 0 if busy() else quiet + 1
+        if quiet > 25:
             return
         await asyncio.get_running_loop().run_in_executor(None, time.sleep, 0.005)
 
