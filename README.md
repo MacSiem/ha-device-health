@@ -456,8 +456,11 @@ Re-run it after adding devices. This updates the entity list and keeps everythin
 else: the threshold and time, name, mode, conditions, your own texts, and triggers or
 actions you added. To use another threshold or time, change it in the automation, or
 delete the automation and create it again. The card finds its own trigger by the ID
-`device_health_battery` or `device_health_offline`; in automations from before 5.4.4 by
-its entities. If none is clearly its own, it adds one and leaves yours alone. If the card
+`device_health_battery` or `device_health_offline`; in automations from before 5.4.4 it
+is the only trigger for these entities with the default threshold or time or the one set in
+the card, or else the only trigger for these entities at all. In every other case the card
+changes none of them, adds its own, and says that the automation has other triggers for the
+same entities and may send a notification twice. If the card
 cannot check whether the automation exists, nothing is written. The preview shows exactly
 what will be saved, or, when it cannot read existing automations, says that they keep
 your changes. The battery list is limited to the first 150

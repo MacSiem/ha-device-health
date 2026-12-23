@@ -2575,6 +2575,7 @@ class HADeviceHealth extends HTMLElement {
         previewExact: "The preview shows exactly what will be saved, with your changes in automations that already exist.",
         previewUnknown: "The preview shows new automations. One that already exists keeps your changes, and only its entity list is updated.",
         keptTrigger: "The trigger keeps its own threshold or time; only its entity list is updated. Number of entities:",
+        doubleTrigger: "This automation has other triggers for the same entities, so it may send a notification twice.",
         offlineEach: "Each listed entity sends its own notification ({count} entities), so a device with several entities sends several.",
         automation: "automation",
         batteryTriggerBefore: "Trigger: battery level at or below, in %:",
@@ -2692,6 +2693,7 @@ class HADeviceHealth extends HTMLElement {
         previewExact: "Podgląd pokazuje dokładnie to, co zostanie zapisane, razem z Twoimi zmianami w istniejących automatyzacjach.",
         previewUnknown: "Podgląd pokazuje nowe automatyzacje. Ta, która już istnieje, zachowa Twoje zmiany; zaktualizowana zostanie tylko jej lista encji.",
         keptTrigger: "Wyzwalacz zachowuje własny próg lub czas; zmienia się tylko lista encji. Liczba encji:",
+        doubleTrigger: "Ta automatyzacja ma inne wyzwalacze dla tych samych encji, więc może wysłać powiadomienie dwa razy.",
         offlineEach: "Każda encja z listy wysyła osobne powiadomienie (liczba encji: {count}), więc urządzenie z kilkoma encjami wyśle ich kilka.",
         automation: "automatyzacja",
         batteryTriggerBefore: "Wyzwalacz: poziom baterii równy lub niższy, w %:",
@@ -4455,31 +4457,34 @@ class HADeviceHealth extends HTMLElement {
     }).sort((a, b) => a[1] - b[1]).map(([entityId]) => entityId);
   }
 
-  // The trigger of a saved automation that this card wrote: by its ID, or in one saved
-  // before 5.4.4 (without an ID) by its entities. at is -1 when none is clearly ours;
-  // same says whether its threshold or time are the ones this card would write.
+  // The trigger of a saved automation that this card wrote: the one with its ID. One saved
+  // before 5.4.4 has none: then the only one that shares an entity and has a threshold or
+  // time this card writes, or else the only one that shares an entity at all, whose values
+  // somebody changed. Otherwise at is -1: ours is added, and with others for the same
+  // entities double is true. same: the values are the ones this card would write now.
   _ownTrigger(saved, ours) {
     const list = value => value === undefined || value === null ? [] : Array.isArray(value) ? [...value] : [value];
-    const key = "triggers" in saved ? "triggers" : "trigger", triggers = list(saved[key]);
+    const key = "triggers" in saved ? "triggers" : "trigger", triggers = list(saved[key]), battery = ours.platform === "numeric_state";
     const minutes = value => typeof value === "object" && value ? (value.days || 0) * 1440 + (value.hours || 0) * 60 + Number(value.minutes || 0) + (value.seconds || 0) / 60
       : typeof value === "string" && /^\d+:\d+(:\d+)?$/.test(value) ? value.split(":").reduce((sum, part, index) => sum + part * [60, 1, 1 / 60][index], 0) : Number(value ?? NaN) / 60;
+    const others = item => ["attribute", "from", "not_from", "not_to", "above", "value_template"].some(name => item[name] !== undefined);
     // Up to 5.4.3 the battery trigger had the threshold itself, now it is a little above it.
-    const same = item => ours.platform === "numeric_state" ? item.above === undefined && [ours.below, Number(ours.below.toFixed(2))].includes(Number(item.below))
-      : list(item.to).includes(ours.to) && minutes(item.for) === ours.for.minutes;
-    const kind = triggers.map((item, index) => index).filter(index => (triggers[index]?.platform || triggers[index]?.trigger) === ours.platform);
-    const domain = id => String(id).split(".")[0], fresh = new Set(ours.entity_id);
-    // A list of the user's own may share a few entities. Ours has most of what the card
-    // finds in the same domains, or the values this card writes.
-    const common = index => {
-      const ids = list(triggers[index].entity_id), domains = new Set(ids.map(domain)), shared = ids.filter(id => fresh.has(id)).length;
-      return shared * 2 > ours.entity_id.filter(id => domains.has(domain(id))).length || same(triggers[index]) ? shared : 0;
-    };
-    let at = kind.find(index => triggers[index].id === ours.id) ?? -1;
-    if (at < 0) {
-      const found = kind.map(index => [common(index), index]).filter(([shared]) => shared).sort((a, b) => b[0] - a[0]);
-      if (found.length && found[0][0] !== found[1]?.[0]) at = found[0][1];
+    const has = (item, value) => !others(item) && (battery ? [value, Number((value + 0.001).toFixed(3))].includes(Number(item.below ?? NaN))
+      : list(item.to).join() === ours.to && minutes(item.for) === value);
+    const now = battery ? Number(ours.below.toFixed(2)) : ours.for.minutes, standard = DH_NUMBER_DEFAULTS[battery ? "battery_warning" : "offline_alert_minutes"];
+    const kind = triggers.filter(item => (item?.platform || item?.trigger) === ours.platform), fresh = new Set(ours.entity_id);
+    let found = kind.find(item => item.id === ours.id), sharing = [];
+    if (!found) {
+      sharing = kind.filter(item => list(item.entity_id).some(id => fresh.has(id)));
+      const written = sharing.filter(item => has(item, now) || has(item, standard));
+      if (written.length === 1) [found] = written;
+      else if (!written.length && sharing.length === 1) {
+        // Clearly not ours: an ID, a single entity outside a list or a condition this card never writes.
+        const [item] = sharing;
+        if (item.id === undefined && Array.isArray(item.entity_id) && !others(item) && (battery ? item.below !== undefined : list(item.to).includes(ours.to))) found = item;
+      }
     }
-    return { key, triggers, at, same: at < 0 || same(triggers[at]) };
+    return { key, triggers, at: triggers.indexOf(found), same: !found || has(found, now), double: !found && sharing.length > 0 };
   }
 
   // The saved automation with a fresh entity list. Everything an administrator changed in
@@ -4699,7 +4704,7 @@ class HADeviceHealth extends HTMLElement {
       ${rows.map(row => {
         const state=ui.status(row.code || (row.ok === true ? 'success' : 'unconfirmed')).code;
         return `<div class="automation-result automation-result-${state}">${ui.statusHtml(state)}
-          <strong>${_esc(this._backgroundAlertMessage(row.label))}:</strong> ${_esc(this._backgroundAlertMessage(row.message))}</div>`;
+          <strong>${_esc(this._backgroundAlertMessage(row.label))}:</strong> ${_esc(this._backgroundAlertMessage(row.message))}${row.double ? ` ${this._t('doubleTrigger')}` : ''}</div>`;
       }).join('')}`;
   }
 
@@ -4929,11 +4934,13 @@ class HADeviceHealth extends HTMLElement {
               <div class="automation-preview-title">${this._t('automation')} 1 <code>${_esc(battery?.id || "")}</code></div>
               <div>${dialog.kept?.[0] ? `${this._t('keptTrigger')} ${_esc(dialog.batteryEntityCount)}.` : `${this._t('batteryTriggerBefore')} ${_esc(dialog.batteryWarning)} ${this._t('triggerOver')} ${_esc(dialog.batteryEntityCount)} ${this._t('batterySensorEntities')}`}</div>
               <div>${this._t('batteryAction')}</div>
+              ${dialog.double?.[0] ? `<div class="automation-double">${this._t('doubleTrigger')}</div>` : ''}
             </div>
             <div class="automation-preview-card">
               <div class="automation-preview-title">${this._t('automation')} 2 <code>${_esc(offline?.id || "")}</code></div>
               <div>${dialog.kept?.[1] ? `${this._t('keptTrigger')} ${_esc(dialog.deviceEntityCount)}.` : `${this._t('offlineTriggerBefore')} "unavailable" ${this._t('triggerFor')} ${_esc(dialog.offlineMinutes)} ${this._t('elapsedMinutes')} ${this._t('triggerOver')} ${_esc(dialog.deviceEntityCount)} ${this._t('monitoredDeviceEntities')}`}</div>
               <div>${this._t('offlineAction')}</div>
+              ${dialog.double?.[1] ? `<div class="automation-double">${this._t('doubleTrigger')}</div>` : ''}
               <div>${this._t('offlineEach').replace('{count}', _esc(dialog.deviceEntityCount ?? 0))}</div>
               <div>${this._t('offlineDifference')}</div>
             </div>
@@ -5001,7 +5008,9 @@ class HADeviceHealth extends HTMLElement {
     if (this._backgroundAlertDialog !== dialog || !this._sameReadSession(session, this._readSession())) return;
     const exists = item => item && typeof item === "object" && !Array.isArray(item);
     dialog.exact = true;
-    dialog.kept = dialog.automations.map(({ payload }, index) => exists(saved[index]) && !this._ownTrigger(saved[index], payload.trigger[0]).same);
+    const found = dialog.automations.map(({ payload }, index) => exists(saved[index]) ? this._ownTrigger(saved[index], payload.trigger[0]) : {same:true});
+    dialog.kept = found.map(item => !item.same);
+    dialog.double = found.map(item => item.double === true);
     dialog.yaml = this._toYaml(dialog.automations.map(({ payload }, index) => this._updatedAutomation(saved[index], payload)));
     this._render();
   }
@@ -5043,6 +5052,7 @@ class HADeviceHealth extends HTMLElement {
           results.push({
             ok: true,
             code: 'success',
+            double: existed && this._ownTrigger(saved, automation.payload.trigger[0]).double,
             label: automation.label,
             id: automation.id,
             message: `${existed ? "Updated existing" : "Created"} automation ${automation.id}.`,

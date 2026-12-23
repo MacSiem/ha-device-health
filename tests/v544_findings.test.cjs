@@ -82,7 +82,7 @@ test('updating the automations keeps what an administrator changed in them', asy
       trigger: [{ platform: 'numeric_state', entity_id: ['sensor.gone_battery', 'sensor.hub_battery'], below: 20 }], condition: [],
       action: [{ service: 'persistent_notification.create', data: { title: 'Device Health battery alert', message: `${OLD} is at {{ trigger.to_state.state }}%, below 20%.` } }] },
     ha_device_health_offline_alert: { id: 'ha_device_health_offline_alert', alias: 'Moje offline', description: 'moje', mode: 'single',
-      triggers: [{ trigger: 'time', at: '08:00' }, { trigger: 'state', entity_id: ['sensor.sun_next_dawn', 'sensor.hub_temperature'], to: 'unavailable', for: { minutes: 5 }, id: 'mine' }],
+      triggers: [{ trigger: 'time', at: '08:00' }, { trigger: 'state', entity_id: ['sensor.sun_next_dawn', 'sensor.hub_temperature'], to: 'unavailable', for: { minutes: 5 } }],
       conditions: [{ condition: 'time', after: '07:00' }],
       actions: [{ action: 'notify.phone', data: { message: 'own' } }, { action: 'persistent_notification.create', data: { title: 'Own title', message: 'Own text' } }] },
   };
@@ -98,7 +98,7 @@ test('updating the automations keeps what an administrator changed in them', asy
     assert.match(battery.action[0].data.notification_id, /^ha_device_health_battery_/);
     assert.deepEqual([offline.alias, offline.description, offline.mode, offline.conditions, offline.actions], ['Moje offline', 'moje', 'single', saved.ha_device_health_offline_alert.conditions, saved.ha_device_health_offline_alert.actions]);
     assert.deepEqual(offline.triggers[0], { trigger: 'time', at: '08:00' });
-    assert.deepEqual({ ...offline.triggers[1], entity_id: [...offline.triggers[1].entity_id].sort() }, { trigger: 'state', entity_id: [...EXPECTED].sort(), to: 'unavailable', for: { minutes: 5 }, id: 'mine' });
+    assert.deepEqual({ ...offline.triggers[1], entity_id: [...offline.triggers[1].entity_id].sort() }, { trigger: 'state', entity_id: [...EXPECTED].sort(), to: 'unavailable', for: { minutes: 5 }, id: 'device_health_offline' });
     assert.equal(offline.trigger, undefined);
     assert.match(x.root.textContent, /Updated existing automation ha_device_health_offline_alert/);
   } finally { x.close(); }
@@ -125,22 +125,53 @@ const ROUTER = { trigger: 'state', entity_id: 'binary_sensor.hub_link', to: 'una
 const sorted = trigger => ({ ...trigger, entity_id: [...trigger.entity_id].sort() });
 const FRESH = [...EXPECTED].sort();
 
-test('a trigger of the user is never taken for the one of the card, before it, after it or alone', async () => {
-  const LEVEL = { platform: 'numeric_state', entity_id: ['sensor.hub_battery'], below: 15 }, level = { ...LEVEL, id: 'device_health_battery' };
-  const mine = { ...OURS, entity_id: FRESH, id: 'device_health_offline' };
-  for (const [b, o, wantB, wantO] of [
-    [[FREEZER, LEVEL], [ROUTER, OURS], [FREEZER, level], [ROUTER, mine]],
-    [[LEVEL, FREEZER], [OURS, ROUTER], [level, FREEZER], [mine, ROUTER]],
-    [[FREEZER], [ROUTER], [FREEZER, { id: 'device_health_battery', platform: 'numeric_state', entity_id: ['sensor.hub_battery'], below: 20.001 }], [ROUTER, { platform: 'state', entity_id: FRESH, to: 'unavailable', for: { minutes: 60 }, id: 'device_health_offline' }]],
-    // Again: found by its ID, although the other one has more entities in common.
-    [[FREEZER, level], [{ ...ROUTER, entity_id: EXPECTED }, { ...mine, entity_id: ['sensor.x'] }], [FREEZER, level], [{ ...ROUTER, entity_id: EXPECTED }, mine]],
-    // Two that share the same number of entities: neither is touched.
-    [[LEVEL], [{ ...OURS, note: 1 }, { ...OURS, note: 2 }], [level], [{ ...OURS, note: 1 }, { ...OURS, note: 2 }, { platform: 'state', entity_id: FRESH, to: 'unavailable', for: { minutes: 60 }, id: 'device_health_offline' }]],
+const NEW_LEVEL = { id: 'device_health_battery', platform: 'numeric_state', entity_id: ['sensor.hub_battery'], below: 20.001 };
+const NEW_OFFLINE = { platform: 'state', entity_id: FRESH, to: 'unavailable', for: { minutes: 60 }, id: 'device_health_offline' };
+const DOUBLE = /This automation has other triggers for the same entities, so it may send a notification twice\./;
+
+test('a trigger of the user is never taken for the one of the card', async () => {
+  const LEVEL = { platform: 'numeric_state', entity_id: ['sensor.hub_battery'], below: 20 }, level = { ...LEVEL, below: 20.001, id: 'device_health_battery' };
+  const mine = { ...OURS, entity_id: FRESH, id: 'device_health_offline' }, urgent = { ...LEVEL, entity_id: ['sensor.hub_battery', 'sensor.attic_battery', 'sensor.gate_battery'], below: 5 };
+  // 5.4.3 had no binary sensors in its list; the user added them with a shorter time.
+  const SENSORS = { ...OURS, entity_id: ['sensor.hub_temperature', 'sensor.sun_next_dawn'] }, LINKS = { ...ROUTER, id: undefined, entity_id: ['binary_sensor.hub_link', 'binary_sensor.hub_door'], for: { minutes: 10 } };
+  const HALF = { ...OURS, for: { minutes: 30 } }, GONE = { ...OURS, to: 'off' };
+  for (const [name, b, o, wantB, wantO, double] of [
+    ['before', [FREEZER, LEVEL], [ROUTER, OURS], [FREEZER, level], [ROUTER, mine], [false, false]],
+    ['after', [LEVEL, FREEZER], [OURS, ROUTER], [level, FREEZER], [mine, ROUTER], [false, false]],
+    ['alone', [FREEZER], [ROUTER], [FREEZER, NEW_LEVEL], [ROUTER, NEW_OFFLINE], [false, true]],
+    ['sensors 60 min and links 10 min', [LEVEL], [SENSORS, LINKS], [level], [mine, LINKS], [false, false]],
+    ['20 % and 5 % with a longer list', [LEVEL, urgent], [OURS], [level, urgent], [mine], [false, false]],
+    ['5 % with a longer list first', [urgent, LEVEL], [OURS], [urgent, level], [mine], [false, false]],
+    ['a tie', [LEVEL, { ...LEVEL, note: 2 }], [OURS, { ...OURS, note: 2 }], [LEVEL, { ...LEVEL, note: 2 }, NEW_LEVEL], [OURS, { ...OURS, note: 2 }, NEW_OFFLINE], [true, true]],
+    ['two with other values', [{ ...LEVEL, below: 7 }, urgent], [HALF, LINKS], [{ ...LEVEL, below: 7 }, urgent, NEW_LEVEL], [HALF, LINKS, NEW_OFFLINE], [true, true]],
+    ['clearly not ours', [{ ...LEVEL, below: undefined, above: 90 }], [GONE], [{ ...LEVEL, below: undefined, above: 90 }, NEW_LEVEL], [GONE, NEW_OFFLINE], [true, true]],
+    ['off next to ours', [LEVEL], [GONE, OURS], [level], [GONE, mine], [false, false]],
+    ['by its ID, whatever the others are', [urgent, { ...level, below: 7 }], [HALF, { ...mine, entity_id: ['sensor.x'], for: { minutes: 9 } }], [urgent, { ...level, below: 7 }], [HALF, { ...mine, for: { minutes: 9 } }], [false, false]],
   ]) {
-    const saved = await saveBoth(battery(...b), offline(...o));
-    assert.deepEqual(saved.battery.trigger, wantB);
-    assert.deepEqual(saved.offline.triggers.map((trigger, i) => wantO[i]?.id === 'device_health_offline' ? sorted(trigger) : trigger), wantO);
+    const clean = triggers => triggers.map(trigger => plain(trigger.id === 'device_health_offline' ? sorted(trigger) : trigger));
+    const saved = await saveBoth(battery(...plain(b)), offline(...plain(o)));
+    assert.deepEqual(clean(saved.battery.trigger), plain(wantB), name);
+    assert.deepEqual(clean(saved.offline.triggers), plain(wantO), name);
+    assert.equal(saved.preview, saved.yaml, name);
+    assert.deepEqual(plain(saved.results.map(row => row.double)), double, name);
+    assert.equal(DOUBLE.test(saved.text), double.includes(true), name);
+    assert.equal(DOUBLE.test(saved.shown), double.includes(true), name);
+    // Created once more: ours has its ID now, so nothing is added and nothing else changes.
+    const again = await saveBoth(saved.battery, saved.offline);
+    assert.deepEqual([again.battery, again.offline], [saved.battery, saved.offline], name);
+    assert.deepEqual(plain(again.results.map(row => row.double)), [false, false], name);
   }
+});
+
+test('the threshold and time set in the card also show which trigger is its own', async () => {
+  const x = await setup({ config: { offline_alert_minutes: 15 }, answers: { 'ha_device_health/access': { status: 'active', revision: 0, can_manage: true, entry_id: 'e', features: allowed, battery_threshold: 35, totals: true } } });
+  try {
+    const [level, state_] = x.card._buildBackgroundAutomationPayloads().automations.map(item => item.payload.trigger[0]);
+    const mine = (trigger, saved) => x.card._ownTrigger({ triggers: saved }, trigger).at;
+    const at = below => ({ platform: 'numeric_state', entity_id: ['sensor.hub_battery'], below }), after = minutes => ({ ...OURS, for: { minutes } });
+    assert.deepEqual([mine(level, [at(5), at(35)]), mine(level, [at(5), at(20)]), mine(level, [at(20), at(35)])], [1, 1, -1]);
+    assert.deepEqual([mine(state_, [after(5), after(15)]), mine(state_, [after(5), after(60)]), mine(state_, [after(15), after(60)])], [1, 1, -1]);
+  } finally { x.close(); }
 });
 
 test('changed values of the trigger stay, only its entities are updated and no second trigger is added', async () => {
