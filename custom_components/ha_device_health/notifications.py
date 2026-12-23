@@ -13,7 +13,9 @@ What happens to a reported problem (5.4.4):
   that hour it is listed again without a new message to phones;
 - no reading (missing, unknown, unavailable): stays reported and listed;
 - device or its sensor removed: off the list and forgotten;
-- restart: remembered, nothing is reported again; reload: also stays shown;
+- restart: Home Assistant drops its notifications, so the problems that still last
+  are listed again without a message to phones; reload: the notification stays;
+- closed by a user: stays closed, also after a restart, until something new is reported;
 - integration disabled or removed, or this channel turned off: the notification
   is removed; the problems stay remembered and are shown again when it is back;
 - phone not reached: tried again, only that phone.
@@ -24,10 +26,11 @@ import asyncio
 import logging
 from datetime import timedelta
 
-from homeassistant.core import callback
+from homeassistant.core import CoreState, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -46,7 +49,9 @@ DEBOUNCE_SECONDS = 30
 RECHECK = timedelta(minutes=5)
 # Right after a start a sensor without a registration may only be late.
 SETTLE = timedelta(hours=1)
-WITHDRAW_SECONDS = 10
+# In hass.data while our notification is on screen. It outlives a reload but not a
+# restart, so a missing notification with this mark was closed by a user.
+SHOWN_KEY = f"{DOMAIN}_notification_shown"
 
 
 def notification_store(hass):
@@ -115,10 +120,27 @@ class ProblemNotifier:
         self._stopped = False
         # Last measured levels, for a battery that is listed but silent now.
         self._levels = {}
+        # Listed items without a name or level yet, right after a start.
+        self._gaps = set()
+        self._dismissed = False
+        # The stored data, read once: a check and a closed notification can be
+        # saved at the same time and must not overwrite each other.
+        self._raw = None
 
     async def async_load(self):
-        raw = await self.store.async_load()
-        return raw if isinstance(raw, dict) else {}
+        if self._raw is None:
+            raw = await self.store.async_load()
+            if self._raw is None:
+                self._raw = raw if isinstance(raw, dict) else {}
+                self._dismissed = self._dismissed or notify_model.memory(self._raw.get("memory"))["dismissed"]
+        return self._raw
+
+    async def _async_save(self, raw):
+        try:
+            await self.store.async_save(raw)
+        except BaseException:
+            self._raw = None  # Not saved: go on from what is on disk.
+            raise
 
     async def async_settings(self):
         return notify_model.settings((await self.async_load()).get("settings"))
@@ -132,34 +154,46 @@ class ProblemNotifier:
                 # The channel is off: its old list must not stay on screen.
                 self._dismiss()
                 self._shown = None
-                self._remember_hidden(raw)
-            await self.store.async_save(raw)
+            await self._async_save(raw)
         self.schedule()
         return config
 
-    @staticmethod
-    def _remember_hidden(raw):
-        memory = notify_model.memory(raw.get("memory"))
-        if memory["notified"]:
-            raw["memory"] = notify_model.dump_memory({**memory, "hidden": True})
-
-    async def async_withdraw(self):
+    @callback
+    def async_withdraw(self):
         """The integration was disabled or removed: nothing updates the notification any more."""
         self.async_stop()
-        if self._existing() is None:
-            return
         self._dismiss()
-        # A check may still be waiting for a phone; do not hold up Home Assistant.
-        async with asyncio.timeout(WITHDRAW_SECONDS), self._lock:
+
+    @callback
+    def _notification_changed(self, update_type, notifications):
+        """Remember on disk, at once, that a user closed the notification."""
+        if update_type != "removed" or NOTIFICATION_ID not in notifications:
+            return
+        # Our own removal has cleared the mark; one while Home Assistant shuts
+        # down is not a user's.
+        if not self.hass.data.get(SHOWN_KEY) or self.hass.is_stopping:
+            return
+        self.hass.data.pop(SHOWN_KEY)
+        self._dismissed = True
+        self.hass.async_create_task(self._async_save_dismissed(), f"{DOMAIN}_notification_closed")
+
+    async def _async_save_dismissed(self):
+        # Not under the lock: a check may be waiting for a phone, and a restart may follow.
+        try:
             raw = await self.async_load()
-            self._remember_hidden(raw)
-            await self.store.async_save(raw)
+            if self._dismissed:  # Nothing new was shown meanwhile.
+                raw["memory"] = notify_model.dump_memory({**notify_model.memory(raw.get("memory")), "dismissed": True})
+                await self._async_save(raw)
+        except Exception:  # noqa: BLE001 - the next check saves it
+            _LOGGER.warning("Device Health could not save that its notification was closed", exc_info=True)
 
     @callback
     def async_start(self):
         self._stopped = False
         self._unsubs.append(async_dispatcher_connect(self.hass, SIGNAL, self.schedule))
         self._unsubs.append(async_track_time_interval(self.hass, self._interval, RECHECK))
+        self._unsubs.append(async_at_started(self.hass, self.schedule))
+        self._unsubs.append(self._listen())
         self.schedule()
         return self.async_stop
 
@@ -199,8 +233,12 @@ class ProblemNotifier:
         async with self._lock:
             now = now or dt_util.utcnow()
             raw = await self.async_load()
-            if self._stopped:
+            if self._stopped or self.hass.is_stopping:
                 return None  # Unloaded meanwhile; nothing may be shown any more.
+            if self.hass.data.get(SHOWN_KEY) and self._existing() is None:
+                # Closed while Device Health was not loaded, for example during a reload.
+                self.hass.data.pop(SHOWN_KEY)
+                self._dismissed = True
             config = notify_model.settings(raw.get("settings"))
             before = notify_model.memory(raw.get("memory"))
             seen = Observation(self.hass, self.threshold, before)
@@ -226,11 +264,12 @@ class ProblemNotifier:
             return delivered
 
     async def _async_save_memory(self, raw, record):
-        stored = notify_model.dump_memory(record)
+        # The current value: a user may have closed the notification meanwhile.
+        stored = notify_model.dump_memory({**record, "dismissed": self._dismissed})
         if stored == raw.get("memory") or (raw.get("memory") is None and not any(stored.values())):
             return
         raw["memory"] = stored
-        await self.store.async_save(raw)
+        await self._async_save(raw)
 
     def _language(self):
         return notify_model.language(getattr(self.hass.config, "language", None))
@@ -242,32 +281,44 @@ class ProblemNotifier:
             # All clear (also after a restart), or this channel is off.
             if existing is not None:
                 self._dismiss()
-                record["hidden"] = True
-            record["hidden"] = record["hidden"] and bool(record["notified"])
+            self._dismissed = self._dismissed and bool(record["notified"])
             self._shown = None
             return
-        title, text = notify_model.message(due, seen.names(due), self._levels, self._language(), markdown=True)
-        if new or (existing is None and record["hidden"]):
-            # New, or a reported problem that is back after Device Health itself
-            # removed the notification: phones already know about the latter.
+        names = seen.names(due)
+        gaps = {item for item in due for key in [item.split(":", 1)[1]]
+                if names[key] == key or (item.startswith("low_battery:") and key not in self._levels)}
+        title, text = notify_model.message(due, names, self._levels, self._language(), markdown=True)
+        if new:
             write = True
         elif existing is None:
-            # Dismissed by a user, or gone with a restart of Home Assistant:
-            # nothing is shown again for old problems.
-            self._shown = None
-            return
+            # Reported problems that still last, but nothing on screen: gone with a
+            # restart or removed by Device Health itself. Phones already know.
+            # Closed by a user: stays closed. While Home Assistant is starting,
+            # most sensors are still missing: wait.
+            write = not self._dismissed and self.hass.state is CoreState.running
+            if not write:
+                self._shown = None
+                return
         elif self._shown is None:
             # First check after a reload: the notification of the previous
             # run may list problems that are fine now (for example after a
             # lower threshold).
             write = (existing.get("title"), existing.get("message")) != (title, text)
         else:
-            # Same problems minus the ones that are fine again: replace quietly.
-            write = self._shown != due
+            # Same problems minus the ones that are fine again, or a late sensor
+            # that now has its name and level: replace quietly.
+            write = self._shown != due or bool(self._gaps - gaps)
         if write:
             self._create(title, text, NOTIFICATION_ID)
-        record["hidden"] = False
+        self.hass.data[SHOWN_KEY] = True
+        self._dismissed = False
+        self._gaps = gaps
         self._shown = due
+
+    def _listen(self):
+        from homeassistant.components import persistent_notification
+
+        return persistent_notification.async_register_callback(self.hass, self._notification_changed)
 
     def _existing(self):
         """Our notification as Home Assistant shows it now, or None."""
@@ -287,6 +338,7 @@ class ProblemNotifier:
     def _dismiss(self):
         from homeassistant.components import persistent_notification
 
+        self.hass.data.pop(SHOWN_KEY, None)  # Not closed by a user.
         persistent_notification.async_dismiss(self.hass, NOTIFICATION_ID)
 
     async def _async_send_phones(self, title, text, services, *, retry=False):
@@ -330,6 +382,7 @@ async def async_setup_notifications(hass, threshold):
     return ProblemNotifier(hass, threshold)
 
 
-async def async_withdraw(hass):
+@callback
+def async_withdraw(hass):
     """The integration was removed: take its notification down, keep what was reported."""
-    await ProblemNotifier(hass, 0).async_withdraw()
+    ProblemNotifier(hass, 0).async_withdraw()

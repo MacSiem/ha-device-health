@@ -110,8 +110,8 @@ def memory(stored):
         if isinstance(raw_sources, dict) else {},
         # Phones that did not get a reported problem yet.
         "pending": pending,
-        # Device Health itself removed its notification while problems were remembered.
-        "hidden": stored.get("hidden") is True,
+        # A user closed the notification: it stays closed until something new is reported.
+        "dismissed": stored.get("dismissed") is True,
     }
 
 
@@ -128,7 +128,7 @@ def dump_memory(record):
         "pending": {service: {"items": sorted(value["items"]), "failures": value["failures"],
                               "at": value["at"].isoformat() if value["at"] else None}
                     for service, value in sorted(record["pending"].items())},
-        "hidden": record["hidden"],
+        "dismissed": record["dismissed"],
     }
 
 
@@ -191,7 +191,7 @@ def plan(record, problems, now, config, readings=None, sources=None, settled=Tru
         "since": since, "cleared": cleared, "missing": missing, "notified": sorted(notified),
         "sources": {item: value for item, value in {**record["sources"], **sources}.items() if item in kept and value},
         "pending": prune_pending(record["pending"], notified, config),
-        "hidden": record["hidden"],
+        "dismissed": record["dismissed"],
     }, sorted(due), new_items
 
 

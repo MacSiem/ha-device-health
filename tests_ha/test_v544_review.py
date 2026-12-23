@@ -78,7 +78,8 @@ async def test_a_restart_with_late_sensors_reports_nothing_again(hass, freezer, 
     entry, calls, _, _ = reported
     # What a restart leaves: the Store. The notification and the states are gone.
     assert await hass.config_entries.async_unload(entry.entry_id)
-    persistent_notification.async_dismiss(hass, NOTIFICATION_ID)
+    persistent_notification._async_get_or_create_notifications(hass).clear()
+    hass.data.pop(f"{DOMAIN}_notification_shown", None)
     hass.states.async_remove(_id(hass, GATE))
     hass.states.async_remove(_id(hass, HALL))
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -86,7 +87,8 @@ async def test_a_restart_with_late_sensors_reports_nothing_again(hass, freezer, 
     hass.states.async_set(_id(hass, GATE), "off", LINK)
     hass.states.async_set(_id(hass, HALL), "8", BATTERY)
     await _wait(hass, freezer, 130)
-    assert calls == [] and _note(hass) is None
+    assert calls == []
+    assert "- Gate: offline" in _note(hass)["message"] and "- Hall: low battery (8%)" in _note(hass)["message"]
 
 
 @pytest.mark.parametrize("state", ["unavailable", "unknown", None])

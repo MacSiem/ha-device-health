@@ -52,11 +52,11 @@ class SettingsTest(unittest.TestCase):
 
     def test_damaged_memory_reads_as_empty(self):
         self.assertEqual(notify.memory({"since": {"a": "not a time"}, "notified": "x"}),
-                         {"since": {}, "cleared": {}, "missing": {}, "notified": [], "sources": {}, "pending": {}, "hidden": False})
-        self.assertEqual(notify.memory({"sources": [], "pending": {"a": 1, "b": {"items": "x"}}, "hidden": 1, "missing": 4}),
+                         {"since": {}, "cleared": {}, "missing": {}, "notified": [], "sources": {}, "pending": {}, "dismissed": False})
+        self.assertEqual(notify.memory({"sources": [], "pending": {"a": 1, "b": {"items": "x"}}, "dismissed": 1, "missing": 4}),
                          notify.memory(None))
         record = {"since": {"offline:d": T0}, "cleared": {}, "missing": {"offline:e": T0}, "notified": ["offline:d"],
-                  "sources": {"offline:d": ["binary_sensor.d"]}, "hidden": True,
+                  "sources": {"offline:d": ["binary_sensor.d"]}, "dismissed": True,
                   "pending": {"phone": {"items": ["offline:d"], "failures": 1, "at": minutes(5)},
                               "late": {"items": ["offline:d"], "failures": 0, "at": None}}}
         self.assertEqual(notify.memory(json.loads(json.dumps(notify.dump_memory(record)))), record)

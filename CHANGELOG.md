@@ -15,7 +15,8 @@
 **Fixed**
 
 - On a Polish server, the automations created from the card send their notifications in Polish. Create them again from the card to update existing ones.
-- A problem that was already reported is not reported again after a restart when its sensor comes back late.
+- After a restart of Home Assistant, the notification with the problems that still last is shown again, without a new message to phones. Before, it was gone, as if everything were fine. A notification you closed stays closed until there is a new problem. After updating, one you closed earlier can come back once.
+- A problem that was already reported is not reported again to phones after a restart when its sensor comes back late.
 - The notification no longer disappears while the problem lasts: a missing, unknown or unavailable sensor does not count as repaired. If a problem comes back within an hour, the notification in Home Assistant lists it again without a new message to phones. A removed device or sensor leaves the list.
 - The notification is removed when the integration is disabled or removed, or when the Home Assistant notification is turned off.
 - A phone that did not get the message is tried again, without repeating it to the others.

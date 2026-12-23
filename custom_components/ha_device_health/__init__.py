@@ -188,10 +188,7 @@ async def async_unload_entry(hass, entry):
     data = hass.data[DOMAIN].get(entry.entry_id)
     if entry.disabled_by is not None and data and data.get("notifier"):
         # Disabled: nobody would update or remove the notification. A reload keeps it.
-        try:
-            await data["notifier"].async_withdraw()
-        except Exception:  # noqa: BLE001 - disabling must not fail on a storage error
-            _LOGGER.warning("Device Health could not save that its notification was removed", exc_info=True)
+        data["notifier"].async_withdraw()
     if data and 'lock' in data:
         async with data['lock']:
             hass.data[DOMAIN].pop(entry.entry_id, None)
@@ -209,10 +206,7 @@ async def async_remove_entry(hass, entry):
     except Exception:
         _LOGGER.warning("Device Health resource could not be handed back", exc_info=True)
     await frontend.async_remove_ownership_if_empty(hass)
-    try:
-        await notifications.async_withdraw(hass)
-    except Exception:  # noqa: BLE001 - removal must not fail on a storage error
-        _LOGGER.warning("Device Health could not save that its notification was removed", exc_info=True)
+    notifications.async_withdraw(hass)
     # Keep the administrator's settings as a recovery source: adding Device
     # Health again restores feature access; notification settings and what was
     # already reported stay in their own Store.

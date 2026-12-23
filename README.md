@@ -275,9 +275,12 @@ box. Nothing to set up: no blueprint and no YAML.
 - **No repeats.** A problem is reported once. A device that keeps going offline
   and back, or a battery around the threshold, is not reported again until it has
   been fine for an hour. If it comes back sooner, the Home Assistant notification
-  lists it again, without a new message to phones. What was already reported is
-  kept, so restarting Home Assistant does not report the same problems again;
-  Home Assistant itself clears its notifications on a restart.
+  lists it again, without a new message to phones.
+- **After a restart.** Home Assistant clears its notifications on a restart. Device
+  Health then shows the problems that still last again, without a message to
+  phones. A sensor that has not reported yet stays on the list until its first
+  good reading. A notification you closed stays closed, also after a restart,
+  until there is a new problem.
 - **Who sees it.** Every Home Assistant user can see the notification in Home
   Assistant with the device names, also a household member without diagnostics
   access in the card. If that is a problem, turn off **Notification in Home
@@ -304,7 +307,9 @@ urządzenia wymagające uwagi: urządzenia offline dłużej niż 60 minut i z ni
 baterią (próg z opcji integracji, domyślnie 20 %). Powiadomienie jest zastępowane,
 a nie dublowane, i znika, gdy wszystko jest w porządku. Brak odczytu (encji nie
 ma, jest nieznana lub niedostępna) nie oznacza naprawy: urządzenie zostaje na
-liście. Ten sam problem nie jest zgłaszany ponownie, także po restarcie.
+liście. Ten sam problem nie jest zgłaszany ponownie. Po restarcie Home Assistant
+powiadomienie z problemami, które nadal trwają, wraca bez wiadomości na telefony;
+zamknięte przez Ciebie wróci dopiero przy nowym problemie.
 Powiadomienie w Home Assistant z nazwami urządzeń widzi każdy użytkownik Home
 Assistant, także ten bez dostępu do diagnostyki w tej karcie. Administrator w zakładce **Alerty →
 Ustawienia powiadomień** może wybrać telefony (usługi `notify`), wyłączyć

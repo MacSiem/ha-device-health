@@ -259,9 +259,17 @@ async def test_removing_the_integration_removes_a_switched_resource(hass, config
     assert await _urls(hass) == [UNRELATED_URL]
 
 
+def _yaml_resources(*urls):
+    """YAML-managed resources. Home Assistant 2025.2 has only `mode` for the default dashboard and its resources."""
+    from homeassistant.components.lovelace import const
+
+    key = getattr(const, "CONF_RESOURCE_MODE", "mode")
+    return {"lovelace": {key: "yaml", "resources": [{"url": url, "type": "module"} for url in urls]}}
+
+
 async def test_yaml_resources_without_the_card_get_the_module_and_no_repair(hass, config_dir):
     """T7a: YAML is never edited; the integration adds its module (5.4.1 added nothing)."""
-    assert await async_setup_component(hass, "lovelace", {"lovelace": {"resource_mode": "yaml", "resources": []}})
+    assert await async_setup_component(hass, "lovelace", _yaml_resources())
     entry = await _setup(hass)
     modules = _extra_modules(hass)
     assert len(modules) == 1 and modules[0].startswith(CARD_URL)
@@ -272,8 +280,7 @@ async def test_yaml_resources_without_the_card_get_the_module_and_no_repair(hass
 
 
 async def test_yaml_resource_with_the_integration_card_adds_nothing(hass, config_dir):
-    assert await async_setup_component(hass, "lovelace", {"lovelace": {
-        "resource_mode": "yaml", "resources": [{"url": CARD_URL, "type": "module"}]}})
+    assert await async_setup_component(hass, "lovelace", _yaml_resources(CARD_URL))
     await _setup(hass)
     assert _extra_modules(hass) == [] and _issues(hass) == []
 
@@ -281,8 +288,7 @@ async def test_yaml_resource_with_the_integration_card_adds_nothing(hass, config
 async def test_yaml_dashboard_download_is_followed_on_disk(hass, config_dir, fast_reconcile):
     """T7: YAML lists the Dashboard download; removing it brings the module without a restart."""
     _plugin(hass, dh_frontend.VERSION)
-    assert await async_setup_component(hass, "lovelace", {"lovelace": {
-        "resource_mode": "yaml", "resources": [{"url": LEGACY_HACS_URL, "type": "module"}]}})
+    assert await async_setup_component(hass, "lovelace", _yaml_resources(LEGACY_HACS_URL))
     await _setup(hass)
     assert _extra_modules(hass) == [] and _issues(hass) == []
     _plugin(hass, None)

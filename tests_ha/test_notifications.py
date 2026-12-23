@@ -83,7 +83,7 @@ async def test_restart_does_not_report_the_same_problems_again(hass, hass_storag
     await hass.async_block_till_done()
     await _settle(hass, 2)
     assert len(calls) == 1
-    # Notifications are not kept by HA over a restart; nothing is created again.
+    # Closed by a user: a reload does not bring it back (restarts: test_v544_restart.py).
     persistent_notification.async_dismiss(hass, NOTIFICATION_ID)
     assert await hass.config_entries.async_reload(entry.entry_id)
     await _settle(hass, 3)
