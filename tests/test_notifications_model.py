@@ -1,21 +1,24 @@
 """5.4.3 notifications, recovery and unknown reasons: pure tests, no running HA."""
 import asyncio
-import importlib.util
+import importlib
 import json
+import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from types import SimpleNamespace as Obj
+from types import ModuleType, SimpleNamespace as Obj
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "custom_components/ha_device_health"
 
 
+# The component's modules without its __init__.py, which needs Home Assistant.
+sys.modules["dh"] = ModuleType("dh")
+sys.modules["dh"].__path__ = [str(COMPONENT)]
+
+
 def load(name):
-    spec = importlib.util.spec_from_file_location(f"dh_{name}", COMPONENT / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return importlib.import_module(f"dh.{name}")
 
 
 notify = load("notify_model")
@@ -218,6 +221,21 @@ class RecoveryTest(unittest.TestCase):
             self.assertFalse(old.removed)
             self.assertIsNone(kept.data)
         self.assertFalse(asyncio.run(recovery.async_restore(FakeStore(), FakeStore({"access": "bad"}))))
+
+    def test_invalid_content_neither_replaces_the_copy_nor_comes_back(self):
+        bad = {"policy": {"schema": 9}, "revision": 5}
+        old, kept = FakeStore(dict(bad)), FakeStore({"access": dict(self.POLICY)})
+        self.assertFalse(asyncio.run(recovery.async_keep(old, kept)))
+        self.assertEqual((old.removed, kept.data), (False, {"access": self.POLICY}))
+        new = FakeStore()
+        self.assertFalse(asyncio.run(recovery.async_restore(new, FakeStore({"access": bad}))))
+        self.assertIsNone(new.data)
+
+    def test_an_unreadable_copy_is_replaced(self):
+        kept = FakeStore(broken=True)
+        with self.assertLogs("dh.recovery", "DEBUG"):
+            self.assertFalse(asyncio.run(recovery.async_copy(self.POLICY, kept)))
+        self.assertTrue(kept.removed, "it cannot be read back either, so it goes")
 
     def test_removal_keeps_instead_of_deleting(self):
         source = (COMPONENT / "__init__.py").read_text(encoding="utf-8")

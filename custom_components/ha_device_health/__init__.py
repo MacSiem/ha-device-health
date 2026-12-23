@@ -5,7 +5,7 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_STATE_CHANGED
-from homeassistant.core import SupportsResponse, callback
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, SupportsResponse, callback
 from homeassistant.exceptions import ServiceValidationError, Unauthorized, UnknownUser
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -13,7 +13,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
-from .const import AGGREGATE_KEYS, DOMAIN, SERVICE_REFRESH, SIGNAL, battery_threshold, global_aggregates
+from .const import AGGREGATE_KEYS, DAMAGED_ACCESS_ISSUE, DOMAIN, SERVICE_REFRESH, SIGNAL, battery_threshold, global_aggregates
 from .model import may_affect
 from . import frontend, native, notifications, recovery, websocket_api
 
@@ -90,7 +90,7 @@ async def async_setup_entry(hass, entry):
         # Settings kept when Device Health was removed come back with the new entry.
         await recovery.async_restore(store, _recovery_store(hass))
         hass.data[DOMAIN][entry.entry_id] = {"store": store, "recovery": _recovery_store(hass)}
-        await _async_copy_access(hass.data[DOMAIN][entry.entry_id])
+        await _async_check_access(hass, hass.data[DOMAIN][entry.entry_id])
         await _async_start_entry(hass, entry, stops)
     except BaseException:
         await _async_discard_failed_setup(hass, entry, before, stops)
@@ -101,17 +101,28 @@ async def async_setup_entry(hass, entry):
     return True
 
 
-async def _async_copy_access(data):
-    """Settings saved before 5.4.4 have no copy yet."""
+async def _async_check_access(hass, data):
+    """Copy settings saved before 5.4.4; tell an administrator about damaged ones."""
+    damaged = False
     try:
         policy = await websocket_api.read_policy(data)
         if await data["store"].async_load() is not None:
             await recovery.async_copy(policy, data["recovery"])
     except ValueError:
+        damaged = True
         _LOGGER.error("The Device Health access settings are damaged; access stays closed until an administrator "
                       "saves them again under Feature access in the card")
     except Exception:  # noqa: BLE001 - access stays closed while they cannot be read
-        _LOGGER.warning("Device Health could not read its access settings", exc_info=True)
+        _LOGGER.warning("Device Health could not read or copy its access settings", exc_info=True)
+        return
+    # A file damaged just now already has an issue of Home Assistant itself.
+    reported = f"storage_corruption_{data['store'].key}_"
+    if damaged and not any(domain == HOMEASSISTANT_DOMAIN and issue_id.startswith(reported)
+                           for domain, issue_id in ir.async_get(hass).issues):
+        ir.async_create_issue(hass, DOMAIN, DAMAGED_ACCESS_ISSUE, is_fixable=False, severity=ir.IssueSeverity.ERROR,
+                              translation_key=DAMAGED_ACCESS_ISSUE)
+    else:
+        ir.async_delete_issue(hass, DOMAIN, DAMAGED_ACCESS_ISSUE)
 
 
 def _registered_ids(hass, entry):
@@ -214,6 +225,7 @@ async def async_unload_entry(hass, entry):
 
 async def async_remove_entry(hass, entry):
     _delete_retired_issues(hass)
+    ir.async_delete_issue(hass, DOMAIN, DAMAGED_ACCESS_ISSUE)
     try:
         # With the Dashboard download on disk its resource takes over in place;
         # otherwise the integration's resource goes, since its path is gone after a restart.

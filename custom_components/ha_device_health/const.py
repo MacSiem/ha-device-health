@@ -1,4 +1,6 @@
 DOMAIN = "ha_device_health"
+# In Repairs while the saved access settings are damaged.
+DAMAGED_ACCESS_ISSUE = "damaged_access_settings"
 SIGNAL = f"{DOMAIN}_updated"
 SIGNAL_VALUES = f"{DOMAIN}_values"
 CONF_GLOBAL_AGGREGATES = "global_aggregates"

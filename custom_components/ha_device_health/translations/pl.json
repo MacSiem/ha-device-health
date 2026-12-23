@@ -102,5 +102,11 @@
     "not_loaded": {
       "message": "Integracja Device Health nie jest skonfigurowana albo nie jest załadowana."
     }
+  },
+  "issues": {
+    "damaged_access_settings": {
+      "title": "Device Health: ustawienia dostępu są uszkodzone",
+      "description": "Nie można odczytać zapisanych ustawień **Dostęp do funkcji** w Device Health, dlatego karta jest zamknięta dla wszystkich.\n\nAby ją otworzyć, administrator otwiera kartę Device Health, wybiera **Dostęp do funkcji**, sprawdza reguły i zapisuje je. Reguły zaczynają się od ustawień domyślnych, więc ustaw ograniczenia ponownie.\n\nTen komunikat zniknie po zapisaniu."
+    }
   }
 }

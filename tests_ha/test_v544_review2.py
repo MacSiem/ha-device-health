@@ -169,12 +169,14 @@ async def test_a_reload_during_a_slow_message_sends_it_once(hass, hass_storage, 
     await _notifier(hass, entry).async_settings()  # The card opens the settings.
     # The new run checks while the phone still has not answered, and finds one more problem.
     _device(hass, "attic", "sensor", "battery", "3", BATTERY)
-    freezer.tick(timedelta(minutes=5))
+    freezer.tick(timedelta(seconds=20))  # Within the time limit of a phone.
     await _notifier(hass, entry).async_evaluate()
     assert len(got) == 1
     answer.set()
     await sending
+    await hass.async_block_till_done(wait_background_tasks=True)
     await _wait(hass, freezer, 10)
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert len(got) == 2, "the first message once, then the new problem"
     assert "Attic" not in got[0] and "Attic" in got[1]
     assert hass_storage[STORE_KEY]["data"]["memory"]["pending"] == {}

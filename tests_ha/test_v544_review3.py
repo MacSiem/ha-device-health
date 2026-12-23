@@ -1,0 +1,372 @@
+"""5.4.4 third review: a phone that never answers, and access settings files that are JSON but not valid.
+
+Files are really on disk (see test_v544_restart). With the frozen clock a silent phone
+reaches its time limit only when the test moves the clock.
+"""
+import asyncio
+import json
+import time
+from contextlib import asynccontextmanager
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+from homeassistant import config_entries
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.util.file import WriteError
+
+from custom_components.ha_device_health import websocket_api
+from custom_components.ha_device_health.const import DOMAIN
+from custom_components.ha_device_health.notifications import SHARED_KEY
+from test_v544_restart import GATE, auto_enable_custom_integrations, memory, start  # noqa: F401
+
+LOW_HALL, LOW_GATE = "low_battery:sensor.hall_battery", "low_battery:sensor.gate_battery"
+# Settings are sorted, so these are called before and after "phone".
+ORDERS = ["a_silent", "z_silent"]
+
+
+async def _work():
+    """Let everything run that does not wait for the clock."""
+    for _ in range(25):
+        await asyncio.get_running_loop().run_in_executor(None, time.sleep, 0.005)
+
+
+async def _done(coroutine):
+    """The call must end by itself, without the clock moving."""
+    task = asyncio.create_task(coroutine)
+    await _work()
+    if not task.done():
+        task.cancel()
+        pytest.fail("still waiting for the phone")
+    return task.result()
+
+
+@asynccontextmanager
+async def _silent(run, service):
+    """A notify action that never answers, together with one that works."""
+    calls, answer = [], asyncio.Event()
+
+    async def silent(call):
+        calls.append(call.data["message"])
+        await answer.wait()
+
+    run.hass.services.async_register("notify", service, silent)
+    try:
+        await run.notifier.async_save_settings({"notify_services": [service, "phone"]})
+        await _done(run.notifier.async_evaluate())
+        assert "Hall" in run.text and len(run.phone) == len(calls) == 1
+        yield calls
+    finally:
+        answer.set()
+
+
+async def _limit(run, seconds=31):
+    run.freezer.tick(timedelta(seconds=seconds))
+    await _work()
+
+
+def _sending(run):
+    return run.hass.data[SHARED_KEY].sending
+
+
+@pytest.mark.parametrize("service", ORDERS)
+async def test_a_silent_phone_holds_up_nothing_else(start, memory, caplog, service):  # noqa: F811
+    async with start(hall="5") as run, _silent(run, service) as calls:
+        assert _sending(run) == {service}
+        run.level(GATE, "6")
+        await _done(run.notifier.async_evaluate())
+        assert "Gate" in run.text and len(run.phone) == 2 and len(calls) == 1
+        await _done(run.notifier.async_save_settings({"notify_services": [service, "phone"], "events": {"offline": False}}))
+        await _limit(run, 29)
+        assert _sending(run) == {service}
+        await _limit(run, 2)
+        assert _sending(run) == set()
+        assert memory()["pending"][service] == {**memory()["pending"][service], "items": [LOW_GATE, LOW_HALL], "failures": 1}
+        warnings = [item.getMessage() for item in caplog.records if item.name.endswith(".notifications")]
+        assert warnings == [f"Device Health: notify.{service} did not answer within 30 seconds"]
+        # Tried again like after an error, only that phone, with both problems.
+        await _limit(run, 300)
+        await _done(run.notifier.async_evaluate())
+        assert len(calls) == 2 and "Hall" in calls[1] and "Gate" in calls[1] and len(run.phone) == 2
+        await _limit(run)
+        assert memory()["pending"][service]["failures"] == 2
+        assert len([item for item in caplog.records if "did not answer" in item.getMessage()]) == 1
+
+
+@pytest.mark.parametrize("service", ORDERS)
+async def test_a_silent_phone_and_a_reload(start, memory, service):  # noqa: F811
+    async with start(hall="5") as run, _silent(run, service) as calls:
+        await _done(run.hass.config_entries.async_reload(next(iter(run.hass.data[DOMAIN]))))
+        run.level(GATE, "6")
+        await _done(run.notifier.async_evaluate())
+        assert "Gate" in run.text and len(run.phone) == 2 and len(calls) == 1, "not called twice at once"
+        await _done(run.notifier.async_save_settings({"notify_services": [service, "phone"]}))
+        await _limit(run)
+        assert _sending(run) == set() and memory()["pending"][service]["failures"] == 1
+        await _limit(run, 300)
+        await _done(run.notifier.async_evaluate())
+        assert len(calls) == 2 and "Gate" in calls[1] and len(run.phone) == 2
+
+
+@pytest.mark.parametrize("reload", [False, True])
+@pytest.mark.parametrize("service", ORDERS)
+async def test_a_silent_phone_that_is_unselected(start, memory, service, reload):  # noqa: F811
+    async with start(hall="5") as run, _silent(run, service) as calls:
+        if reload:
+            await _done(run.hass.config_entries.async_reload(next(iter(run.hass.data[DOMAIN]))))
+        await _done(run.notifier.async_save_settings({"notify_services": ["phone"]}))
+        run.level(GATE, "6")
+        await _done(run.notifier.async_evaluate())
+        assert "Gate" in run.text and len(run.phone) == 2
+        for _ in range(3):
+            await _limit(run, 3600)
+            await _done(run.notifier.async_evaluate())
+        assert _sending(run) == set() and memory()["pending"] == {} and len(calls) == 1 and len(run.phone) == 2
+
+
+@pytest.mark.parametrize("service", ORDERS)
+async def test_a_silent_phone_when_home_assistant_stops(start, memory, service):  # noqa: F811
+    async with start(hall="5") as run, _silent(run, service):
+        await _done(run.hass.async_stop(force=True))
+        assert _sending(run) == set()
+        assert memory()["pending"] == {service: {"items": [LOW_HALL], "failures": 0, "at": None}}
+    async with start(hall="5") as run:
+        calls = []
+
+        async def answers(call):
+            calls.append(call.data["message"])
+
+        run.hass.services.async_register("notify", service, answers)
+        await _done(run.notifier.async_evaluate())
+        await _done(run.notifier.async_evaluate())
+        assert len(calls) == 1 and run.phone == [] and memory()["pending"] == {}
+
+
+@pytest.mark.parametrize("service", ORDERS)
+async def test_a_test_message_does_not_wait_longer_than_the_limit(start, service):  # noqa: F811
+    async with start(hall="5") as run, _silent(run, service):
+        await _limit(run)
+        sending = asyncio.create_task(run.notifier.async_send_test())
+        await _work()
+        try:
+            assert len(run.phone) == 2 and not sending.done()
+            await _limit(run)
+            assert sending.done()
+        finally:
+            sending.cancel()
+        assert sending.result() == {"delivered": ["persistent_notification", "notify.phone"], "skipped": [],
+                                    "failed": [f"notify.{service}"]}
+
+
+async def test_a_problem_found_while_a_slow_phone_answers_is_sent_after_it(start, memory):  # noqa: F811
+    async with start(hall="5") as run:
+        calls, answer = [], asyncio.Event()
+
+        async def slow(call):
+            calls.append(call.data["message"])
+            await answer.wait()
+
+        run.hass.services.async_register("notify", "slow", slow)
+        await run.notifier.async_save_settings({"notify_services": ["slow"]})
+        await _done(run.notifier.async_evaluate())
+        run.level(GATE, "6")
+        await _done(run.notifier.async_evaluate())
+        answer.set()
+        await _work()
+        assert len(calls) == 1 and memory()["pending"]["slow"]["items"] == [LOW_GATE]
+        await _done(run.notifier.async_evaluate())
+        assert len(calls) == 2 and "Gate" in calls[1] and memory()["pending"] == {}
+
+
+# --- Access settings ---------------------------------------------------------
+
+STRICT = {"schema": 1, "features": {"diagnostics": {"read": {"mode": "admin"}}}}
+WIDE = {"schema": 1, "features": {}}
+HEAD = '"version": 1, "minor_version": 1, "key": "x"'
+
+
+class Access:
+    """The access settings of one run, as an administrator and a household member use them."""
+
+    def __init__(self, run, folder):
+        self.run, self.hass, self.folder = run, run.hass, folder
+
+    async def users(self):
+        self.admin = await self.hass.auth.async_create_user("Owner", group_ids=["system-admin"])
+        self.member = await self.hass.auth.async_create_user("Member", group_ids=["system-users"])
+        return self
+
+    @property
+    def entry_id(self):
+        return next(iter(self.hass.data[DOMAIN]))
+
+    @property
+    def data(self):
+        return self.hass.data[DOMAIN][self.entry_id]
+
+    @property
+    def path(self):
+        return self.folder / f"{DOMAIN}.{self.entry_id}.access"
+
+    async def ask(self, command, user=None, **message):
+        replies = []
+        connection = SimpleNamespace(user=user or self.admin, send_result=lambda _id, result=None: replies.append(result),
+                                     send_error=lambda _id, code, _text: replies.append(code))
+        await command.__wrapped__(self.hass, connection, {"id": 1, "entry_id": self.entry_id, **message})
+        return replies[0]
+
+    async def save(self, policy, revision):
+        return await self.ask(websocket_api.set_policy, policy=policy, revision=revision)
+
+    async def member_reads(self):
+        """True or False, or the error code."""
+        reply = await self.ask(websocket_api.access, self.member)
+        return reply if isinstance(reply, str) else reply["features"]["diagnostics"]["read"]
+
+    async def reload(self):
+        assert await self.hass.config_entries.async_reload(self.entry_id)
+
+    def issues(self):
+        """(ours, Home Assistant's own for the same file)"""
+        found = list(ir.async_get(self.hass).issues)
+        return ((DOMAIN, "damaged_access_settings") in found,
+                len([item for domain, item in found if domain == "homeassistant" and item.startswith("storage_corruption_")]))
+
+
+@pytest.fixture
+def access(start, tmp_path):  # noqa: F811
+    @asynccontextmanager
+    async def run():
+        async with start(hall="50") as item:
+            yield await Access(item, tmp_path / ".storage").users()
+    return run
+
+
+@pytest.mark.parametrize("copy", [False, True])
+@pytest.mark.parametrize("text", ['{"foo": 1}', "{%s}" % HEAD, "[]", "[1]", "5", "null", '"x"', '{"data": {}}',
+                                  '{%s, "data": {"policy": {"schema": 9}, "revision": 1}}' % HEAD, '{%s, "data": []}' % HEAD])
+async def test_a_file_that_is_json_but_not_access_settings_is_damaged(access, text, copy):
+    async with access() as item:
+        await item.data["store"].async_save({"policy": STRICT, "revision": 3})
+        if copy:
+            await item.data["recovery"].async_save({"access": {"policy": STRICT, "revision": 3}})
+        item.path.write_text(text)
+        for reload in (False, True):
+            if reload:
+                await item.reload()
+            assert await item.member_reads() == "invalid_policy"
+            assert await item.ask(websocket_api.get_policy) == {"policy": WIDE, "revision": 0, "damaged": True}
+        assert item.issues() == (True, 0)
+        assert await item.save(STRICT, 0) == {"revision": 1}
+        assert await item.member_reads() is False and item.issues() == (False, 0)
+        await item.reload()
+        assert await item.member_reads() is False and item.issues() == (False, 0)
+
+
+@pytest.mark.parametrize("text", ["{}", '{%s, "data": null}' % HEAD])
+@pytest.mark.parametrize("copy", [False, True])
+async def test_an_emptied_file_does_not_open_access(access, text, copy):
+    async with access() as item:
+        assert await item.member_reads() is True, "no file at all: a new installation"
+        await item.data["store"].async_save({"policy": STRICT, "revision": 3})
+        if copy:
+            await item.data["recovery"].async_save({"access": {"policy": STRICT, "revision": 3}})
+        item.path.write_text(text)
+        assert await item.member_reads() == (False if copy else "invalid_policy")
+
+
+async def _add_again(item):
+    assert await item.hass.config_entries.async_remove(item.entry_id)
+    await item.hass.async_block_till_done()
+    result = await item.hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    await item.hass.async_block_till_done()
+    assert result["result"].state is ConfigEntryState.LOADED
+
+
+async def test_invalid_content_does_not_replace_a_good_copy_on_removal(access):
+    async with access() as item:
+        assert await item.save(STRICT, 0) == {"revision": 1}
+        await item.data["store"].async_save({"policy": {"schema": 9}, "revision": 7})
+        await _add_again(item)
+        assert await item.member_reads() is False
+        assert (await item.ask(websocket_api.get_policy))["policy"] == STRICT
+
+
+async def test_an_invalid_copy_does_not_come_back(access):
+    async with access() as item:
+        await item.data["recovery"].async_save({"access": {"policy": {"schema": 9}, "revision": 7}})
+        await _add_again(item)
+        assert not item.path.exists() and await item.ask(websocket_api.get_policy) == {"policy": WIDE, "revision": 0}
+
+
+@pytest.mark.parametrize("error", [WriteError("full"), OSError("full")])
+async def test_an_old_copy_does_not_come_back_when_the_new_one_was_not_saved(access, error):
+    async def fail(*_args):
+        raise error  # Home Assistant only logs the first one.
+
+    async with access() as item:
+        assert await item.save(WIDE, 0) == {"revision": 1}
+        assert (item.folder / f"{DOMAIN}.recovery").exists()
+        with patch.object(item.data["recovery"], "_async_write_data", fail):
+            assert await item.save(STRICT, 1) == {"revision": 2}
+        assert not (item.folder / f"{DOMAIN}.recovery").exists() and await item.member_reads() is False
+        item.path.write_text("{broken")
+        assert await item.member_reads() == "invalid_policy"
+
+
+async def test_settings_are_not_saved_when_the_old_copy_cannot_go(access):
+    async def fail(*_args):
+        raise OSError("read-only")
+
+    async with access() as item:
+        assert await item.save(WIDE, 0) == {"revision": 1}
+        with patch.object(item.data["recovery"], "_async_write_data", fail), \
+                patch.object(item.data["recovery"], "async_remove", fail):
+            assert await item.save(STRICT, 1) == "not_saved"
+        # Nothing changed, and the same save works afterwards.
+        assert json.loads(item.path.read_text())["data"] == {"policy": WIDE, "revision": 1}
+        assert await item.save(STRICT, 1) == {"revision": 2} and await item.member_reads() is False
+
+
+async def test_a_file_set_aside_long_ago_has_its_own_repair_until_saved(access):
+    async with access() as item:
+        assert item.issues() == (False, 0)
+        (item.folder / f"{item.path.name}.corrupt.2026-10-01T08:00:00+00:00").write_text("{broken")
+        await item.reload()
+        assert await item.member_reads() == "invalid_policy" and item.issues() == (True, 0)
+        assert await item.save(STRICT, 0) == {"revision": 1}
+        assert item.issues() == (False, 0)
+        await item.reload()
+        assert item.issues() == (False, 0)
+
+
+async def test_the_repair_does_not_double_the_one_of_home_assistant(access):
+    async with access() as item:
+        item.path.write_text("{broken")
+        await item.reload()
+        assert await item.member_reads() == "invalid_policy" and item.issues() == (False, 1)
+        # Confirmed in Repairs, but the settings were still not saved again.
+        for domain, issue_id in list(ir.async_get(item.hass).issues):
+            ir.async_delete_issue(item.hass, domain, issue_id)
+        await item.reload()
+        assert item.issues() == (True, 0)
+
+
+async def test_the_repair_goes_with_the_integration(access):
+    async with access() as item:
+        item.path.write_text("[]")
+        await item.reload()
+        assert item.issues() == (True, 0)
+        assert await item.hass.config_entries.async_remove(item.entry_id)
+        assert item.issues() == (False, 0)
+
+
+def test_the_repair_names_the_button_of_the_card():
+    from pathlib import Path
+    component = Path(websocket_api.__file__).parent
+    card = (component / "www/ha-device-health.js").read_text(encoding="utf-8")
+    for language, label in (("en", "Feature access"), ("pl", "Dostęp do funkcji")):
+        text = json.loads((component / f"translations/{language}.json").read_text(encoding="utf-8"))["issues"]
+        assert f"**{label}**" in text["damaged_access_settings"]["description"] and f"'{label}'" in card

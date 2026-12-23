@@ -258,7 +258,10 @@ If the file with the access settings is damaged (not valid JSON), Home Assistant
 it aside as `….access.corrupt.…` and Device Health brings the settings back from its
 own copy. Without a copy, or when the file can be read but its content is not valid,
 access stays closed for everyone, and the card asks an administrator to open
-**Feature access** and save the settings again. A new installation has no settings
+**Feature access** and save the settings again. **Settings → System → Repairs** says
+so too, until the settings are saved or the integration is removed. The copy always
+matches the settings: if it cannot be updated, it is deleted, and if that fails too, the
+card says "Settings were not saved" and nothing changes. A new installation has no settings
 file, which is not damage; a file that is simply gone, with no copy and nothing set
 aside, looks the same, so access then starts with the defaults. Damaged settings without a copy
 do not come back when you remove and add the integration: the new one starts with
@@ -309,7 +312,10 @@ box. Nothing to set up: no blueprint and no YAML.
   and chooses phones or other `notify` services (for example
   `notify.mobile_app_pixel`). The same summary goes to them. A service that no
   longer exists is skipped with a warning in the log; one failing phone does not
-  stop the others. A phone that did not get the message is tried again, alone:
+  stop the others. A service that does not answer within 30 seconds counts as failed;
+  meanwhile the other phones, the Home Assistant notification and saving the settings
+  do not wait for it. If it did deliver the message without confirming it, the message
+  can arrive again. A phone that did not get the message is tried again, alone:
   after a failure three times within about an hour and a half, and as soon as a
   missing service appears, as long as the problem lasts.
 - **Test.** **Save and send a test** saves the settings shown, sends a test through
@@ -334,7 +340,13 @@ zamknięte przez Ciebie wróci dopiero przy nowym problemie.
 Powiadomienie w Home Assistant z nazwami urządzeń widzi każdy użytkownik Home
 Assistant, także ten bez dostępu do diagnostyki w tej karcie. Administrator w zakładce **Alerty →
 Ustawienia powiadomień** może wybrać telefony (usługi `notify`), wyłączyć
-poszczególne rodzaje powiadomień i wysłać powiadomienie testowe.
+poszczególne rodzaje powiadomień i wysłać powiadomienie testowe. Usługa, która nie
+odpowie w ciągu 30 sekund, jest traktowana jak błąd i próbowana ponownie; pozostałe
+telefony, powiadomienie w Home Assistant i zapis ustawień na nią nie czekają.
+
+Gdy zapisanych ustawień dostępu nie da się odczytać ani przywrócić, karta jest zamknięta
+dla wszystkich, a komunikat w menu Ustawienia → System → Naprawy mówi, co zrobić:
+administrator otwiera w karcie **Dostęp do funkcji** i zapisuje ustawienia ponownie.
 
 ### Unknown totals
 

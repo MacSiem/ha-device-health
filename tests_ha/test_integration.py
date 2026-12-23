@@ -83,7 +83,7 @@ async def test_opted_in_aggregates_have_translations_and_a_service_device(hass):
         for item in entities:
             assert strings["entity"][item.domain][item.translation_key]["name"]
         assert strings["options"]["step"]["init"]["data"][CONF_GLOBAL_AGGREGATES]
-        assert "issues" not in strings
+        assert "legacy_card_resource" not in strings["issues"]
 
 
 def _issues(hass):

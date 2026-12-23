@@ -102,5 +102,11 @@
     "not_loaded": {
       "message": "Device Health is not set up or not loaded."
     }
+  },
+  "issues": {
+    "damaged_access_settings": {
+      "title": "Device Health: the access settings are damaged",
+      "description": "The saved **Feature access** settings of Device Health cannot be read, so the card is closed for everyone.\n\nTo open it again, an administrator opens the Device Health card, selects **Feature access**, checks the rules and saves them. The rules start from the defaults, so set your restrictions again.\n\nThis message disappears after saving."
+    }
   }
 }

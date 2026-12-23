@@ -19,7 +19,8 @@ docs/device-health-backend-contract.md, "Notification states":
 - closed by a user: stays closed, also after a restart, until something new is reported;
 - integration disabled or removed, or this channel turned off: the notification
   is removed; the problems stay remembered and are shown again when it is back;
-- phone not reached: tried again, only that phone.
+- phone not reached, or no answer within 30 seconds: tried again, only that phone.
+  Nothing else waits for a phone.
 """
 from __future__ import annotations
 
@@ -55,6 +56,8 @@ SETTLE = timedelta(hours=1)
 # restart, so a missing notification with this mark was closed by a user.
 SHOWN_KEY = f"{DOMAIN}_notification_shown"
 SHARED_KEY = f"{DOMAIN}_notification_data"
+# A notify action that has not answered by then counts as failed.
+PHONE_TIMEOUT = 30
 
 
 class Shared:
@@ -66,7 +69,7 @@ class Shared:
         self.raw = None
         # A user closed the notification.
         self.dismissed = False
-        # How many checks or saves are running, and the phones being reached.
+        # How many checks or saves are running, and the phones being called right now.
         self.busy = 0
         self.sending = set()
 
@@ -175,7 +178,8 @@ class ProblemNotifier:
 
     async def _async_save(self, raw):
         try:
-            await self.store.async_save(raw)
+            # A copy: Home Assistant writes it in another thread while raw may change.
+            await self.store.async_save(dict(raw))
         except BaseException:
             self._shared.raw = None  # Not saved: go on from what is on disk.
             raise
@@ -217,7 +221,7 @@ class ProblemNotifier:
         self.hass.async_create_task(self._async_save_dismissed(), f"{DOMAIN}_notification_closed")
 
     async def _async_save_dismissed(self):
-        # Not under the lock: a check may be waiting for a phone, and a restart may follow.
+        # Not under the lock: a restart may follow at once.
         try:
             with self._shared.work():
                 raw = await self.async_load()
@@ -272,13 +276,13 @@ class ProblemNotifier:
     async def async_evaluate(self, now=None):
         async with self._lock:
             with self._shared.work():
-                return await self._async_evaluate(now or dt_util.utcnow())
+                await self._async_evaluate(now or dt_util.utcnow())
 
     async def _async_evaluate(self, now):
         shared = self._shared
         raw = await self.async_load()
         if self._stopped or self.hass.is_stopping:
-            return None  # Unloaded meanwhile; nothing may be shown any more.
+            return  # Unloaded meanwhile; nothing may be shown any more.
         if self.hass.data.get(SHOWN_KEY) and self._existing() is None:
             # Closed while Device Health was not loaded, for example during a reload.
             self.hass.data.pop(SHOWN_KEY)
@@ -299,30 +303,47 @@ class ProblemNotifier:
             for service in services:
                 items = record["pending"].get(service, {"items": []})["items"]
                 record["pending"][service] = {"items": sorted({*items, *new_items}), "failures": 0, "at": None}
-            await self._async_save_memory(raw, record)
-        # The run before a reload may still be waiting for a phone; its result decides.
+        await self._async_save_memory(raw, record)
+        if self._stopped or self.hass.is_stopping:
+            return  # The next run sends what is still pending.
+        # A phone called by an earlier check, also before a reload, has not answered yet:
+        # its result decides, and what is new for it is sent after that.
         services = [service for service in services if service not in shared.sending]
-        delivered = None
-        if services:
-            title, text = notify_model.message(due, seen.names(due), self._levels, self._language())
-            shared.sending.update(services)
-            try:
-                delivered = await self._async_send_phones(title, text, services, retry=not new_items)
-            finally:
-                shared.sending.difference_update(services)
-            if self._stopped:
-                # Reloaded meanwhile: the next run may have saved more since; add only this result.
+        if not services:
+            return
+        title, text = notify_model.message(due, seen.names(due), self._levels, self._language())
+        for service in services:
+            # In the background: a phone that does not answer holds up nothing else,
+            # and Home Assistant cancels it when it stops.
+            self.hass.async_create_background_task(
+                self._async_deliver(service, title, text, now, record["pending"][service]["items"], retry=not new_items),
+                f"{DOMAIN}_notify_{service}")
+
+    async def _async_deliver(self, service, title, text, now, items, *, retry):
+        """Send to one phone and remember the result; items are the problems it was missing."""
+        shared, later = self._shared, []
+        shared.sending.add(service)
+        try:
+            result = await self._async_send_phones(title, text, [service], retry=retry)
+            with shared.work():
+                # Read again: a check, a reload or new settings may have saved more since.
                 raw = await self.async_load()
                 record = notify_model.memory(raw.get("memory"))
-            before = record["pending"]
-            record["pending"] = notify_model.after_delivery(before, new_items, delivered, now)
-            for service in services:
+                waiting = record["pending"].get(service)
+                if waiting is None:
+                    return  # No longer chosen, or every problem is over.
+                record["pending"] = notify_model.after_delivery(record["pending"], [], result, now)
                 # Problems found after this message was written are still to be sent.
-                later = [item for item in before.get(service, {"items": []})["items"] if item not in due]
-                if later and self._stopped and service not in record["pending"]:
+                later = [item for item in waiting["items"] if item not in items]
+                if later and result["delivered"]:
                     record["pending"][service] = {"items": later, "failures": 0, "at": None}
-        await self._async_save_memory(raw, record)
-        return delivered
+                await self._async_save_memory(raw, record)
+        except Exception:  # noqa: BLE001 - the phone stays pending and is tried again
+            _LOGGER.warning("Device Health could not save the result of notify.%s", service, exc_info=True)
+        finally:
+            shared.sending.discard(service)
+        if later and not self._stopped:
+            self.schedule()
 
     async def _async_save_memory(self, raw, record):
         # The current value: a user may have closed the notification meanwhile.
@@ -398,21 +419,28 @@ class ProblemNotifier:
         persistent_notification.async_dismiss(self.hass, NOTIFICATION_ID)
 
     async def _async_send_phones(self, title, text, services, *, retry=False):
-        """Send to the given notify actions; one failing phone never stops the others."""
+        """Send to the given notify actions at once; a failing or silent phone never holds up the others."""
+        outcomes = await asyncio.gather(*(self._async_send_phone(title, text, service, retry) for service in services))
         result = {"delivered": [], "skipped": [], "failed": []}
-        for service in services:
-            if not self.hass.services.has_service("notify", service):
-                if not retry:  # Checked again quietly until it exists.
-                    _LOGGER.warning("Device Health: notify.%s is not available, skipped", service)
-                result["skipped"].append(f"notify.{service}")
-                continue
-            try:
-                await self.hass.services.async_call("notify", service, {"title": title, "message": text}, blocking=True)
-                result["delivered"].append(f"notify.{service}")
-            except Exception as err:  # noqa: BLE001 - one phone must not stop the others
-                _LOGGER.warning("Device Health could not send the notification to notify.%s: %s", service, err)
-                result["failed"].append(f"notify.{service}")
+        for service, outcome in zip(services, outcomes):
+            result[outcome].append(f"notify.{service}")
         return result
+
+    async def _async_send_phone(self, title, text, service, retry):
+        if not self.hass.services.has_service("notify", service):
+            if not retry:  # Checked again quietly until it exists.
+                _LOGGER.warning("Device Health: notify.%s is not available, skipped", service)
+            return "skipped"
+        try:
+            async with asyncio.timeout(PHONE_TIMEOUT) as limit:
+                await self.hass.services.async_call("notify", service, {"title": title, "message": text}, blocking=True)
+        except Exception as err:  # noqa: BLE001 - one phone must not stop the others
+            if not limit.expired():
+                _LOGGER.warning("Device Health could not send the notification to notify.%s: %s", service, err)
+            elif not retry:  # One warning; the retries stay quiet.
+                _LOGGER.warning("Device Health: notify.%s did not answer within %s seconds", service, PHONE_TIMEOUT)
+            return "failed"
+        return "delivered"
 
     async def async_send_test(self):
         config = await self.async_settings()

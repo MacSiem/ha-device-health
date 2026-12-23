@@ -4,9 +4,10 @@ import logging
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import callback
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from . import recovery
-from .const import DOMAIN, battery_threshold
+from .const import DAMAGED_ACCESS_ISSUE, DOMAIN, battery_threshold
 
 ACCESS_SIGNAL = f"{DOMAIN}_access_changed"
 from .feature_access import default_feature_access, effective_feature_capabilities, validate_feature_access
@@ -21,7 +22,7 @@ async def actor(hass, connection):
     return user
 
 async def read_policy(data):
-    raw = await data['store'].async_load()
+    raw = await recovery.async_load_access(data['store'])
     if raw is None and data.get('recovery') is not None:
         # Missing file: the copy, if there is one (a damaged file is renamed by Home Assistant).
         if await recovery.async_restore(data['store'], data['recovery']):
@@ -165,9 +166,18 @@ async def set_policy(hass, connection, msg):
                 connection.send_error(msg['id'], 'conflict', 'Policy has changed')
                 return
             result = {'policy': policy, 'revision': current['revision'] + 1}
-            await data['store'].async_save(result)
             if data.get('recovery') is not None:
-                await recovery.async_copy(result, data['recovery'])
+                # First: when an old copy, which may allow more, can neither be
+                # updated nor deleted, nothing is saved.
+                try:
+                    await recovery.async_copy(result, data['recovery'])
+                except recovery.CopyError:
+                    _LOGGER.error('Device Health did not save the access settings: their old copy '
+                                  'could be neither updated nor deleted', exc_info=True)
+                    connection.send_error(msg['id'], 'not_saved', 'The settings were not saved')
+                    return
+            await data['store'].async_save(result)
+            ir.async_delete_issue(hass, DOMAIN, DAMAGED_ACCESS_ISSUE)
             async_dispatcher_send(hass, ACCESS_SIGNAL)
             connection.send_result(msg['id'], {'revision': result['revision']})
     except (PermissionError, ValueError, KeyError):

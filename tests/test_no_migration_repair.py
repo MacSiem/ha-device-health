@@ -1,7 +1,8 @@
 """5.4.2: the card source is settled automatically, so there is no migration repair.
 
 The 5.3-5.4.1 issue ``legacy_card_resource`` is deleted when Home Assistant
-starts; no repair flow, platform or translation for it remains.
+starts; no repair flow, platform or translation for it remains. The only issue
+(5.4.4) says that the saved access settings are damaged.
 """
 import json
 import re
@@ -17,10 +18,12 @@ class NoMigrationRepairTest(unittest.TestCase):
         self.assertFalse((COMPONENT / "repairs.py").exists())
         for language in ("en", "pl"):
             strings = json.loads((COMPONENT / "translations" / f"{language}.json").read_text(encoding="utf-8"))
-            self.assertNotIn("issues", strings, language)
+            self.assertEqual(set(strings["issues"]), {"damaged_access_settings"}, language)
+            self.assertEqual(set(strings["issues"]["damaged_access_settings"]), {"title", "description"}, language)
         for path in COMPONENT.glob("*.py"):
             source = path.read_text(encoding="utf-8")
-            self.assertNotIn("async_create_issue", source, path)
+            created = source.count("async_create_issue(")
+            self.assertEqual(created, source.count("async_create_issue(hass, DOMAIN, DAMAGED_ACCESS_ISSUE,"), path)
             self.assertNotIn("switch_legacy", source, path)
 
     def test_the_retired_issue_is_deleted_on_start_and_removal(self):

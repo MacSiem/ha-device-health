@@ -127,6 +127,7 @@ async def test_closed_while_a_phone_is_being_reached_is_remembered(start, memory
         run.hass.services.async_register("notify", "phone", close)
         await run.notifier.async_save_settings({"notify_services": ["phone"]})
         await run.wait()
+        await run.hass.async_block_till_done(wait_background_tasks=True)
         assert run.changes == ["added", "removed"]
         assert memory()["dismissed"] is True and memory()["pending"] == {} and len(memory()["notified"]) == 2
 
