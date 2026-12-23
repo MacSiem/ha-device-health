@@ -5153,12 +5153,15 @@ class HADeviceHealth extends HTMLElement {
     }
     const host = root.querySelector('[data-dh-small]');
     this._lastAccessHtml = null;
-    let summary = dhSummary(this._hass, this._config, this._smallData());
+    const data = this._smallData();
+    let summary = dhSummary(this._hass, this._config, data);
     // 5.4.4: an entity chosen for this card that no longer exists. Compact shows the
     // whole text; button and tile a short line with the text in the tooltip.
     // Not loaded explains more: the entities are gone because of it.
-    const missing = this._accessMode === 'not_loaded' ? null : this._missing(), compact = this._layout?.variant === 'compact';
-    if (missing) summary = {...summary, ...(compact ? {notice:missing.long} : {secondary:missing.line}), state:summary.state === 'error' ? 'error' : 'warn'};
+    // The area matters only when the numbers are the card's own, not those of an entity.
+    const area = data?.source === 'card' ? this._missingArea() : null;
+    const missing = this._accessMode === 'not_loaded' ? null : this._missing(area), compact = this._layout?.variant === 'compact';
+    if (missing) summary = {...summary, ...(compact ? {notice:missing.long} : {secondary:missing.line}), ...area?.small, ...(area && compact ? {secondary:''} : {}), state:summary.state === 'error' ? 'error' : 'warn'};
     let html = LAYOUT.renderSummary(this._layout, summary, _esc);
     if (missing && !compact) html = html.replace('data-hat-open ', `data-hat-open title="${_esc(missing.long)}" aria-description="${_esc(missing.long)}" `);
     if (html === this._lastSmallHtml) return;
@@ -5186,12 +5189,15 @@ class HADeviceHealth extends HTMLElement {
       ? (pl ? 'Poproś administratora o aktualizację tej karty.' : 'Ask an administrator to update this card.')
       : this._isPanelMode() ? '' : pl ? 'Aby zmienić go na stałe, edytuj tę kartę i ustaw pole „Obszar” (w YAML: area_id).' : 'To change it for good, edit this card and set the “Area” field (area_id in YAML).';
     return {line:pl ? 'Wybrany obszar nie istnieje' : 'The chosen area does not exist',
+      // Small sizes: in place of "No problems", which would only be true of nothing.
+      small:{value:pl ? 'Obszar nie istnieje' : 'Area not found', secondary:this._hass?.user?.is_admin === true
+        ? (pl ? 'Zmień go w ustawieniach tej karty' : 'Change it in the settings of this card') : pl ? 'Poproś administratora o zmianę' : 'Ask an administrator to change it'},
       long:[pl ? `Wybrany obszar nie istnieje: ${id}. Mógł zostać usunięty, dlatego karta nie ma czego pokazać.` : `The chosen area does not exist: ${id}. It may have been removed, so the card has nothing to show.`,
         small ? '' : pl ? 'Wybierz inny obszar z listy „Obszar” poniżej.' : 'Choose another one in the “Area” list below.', help].filter(Boolean).join(' ')};
   }
 
-  _missing() {
-    const found = [this._missingEntity(), this._missingArea()].filter(Boolean);
+  _missing(area = this._missingArea()) {
+    const found = [this._missingEntity(), area].filter(Boolean);
     return found.length ? {line:found[0].line, long:found.map(item => item.long).join(' ')} : null;
   }
 

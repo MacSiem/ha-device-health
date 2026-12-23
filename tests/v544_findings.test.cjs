@@ -126,7 +126,7 @@ test('a chosen area that no longer exists is named in every size, with where to 
         for (const word of words) assert.match(text || '', word, `${language} ${variant}`);
         if (variant === 'full') { assert.equal(x.q('.area-filter').value, 'piwnica'); assert.match(x.q('.area-filter').selectedOptions[0].textContent, /nie istnieje|does not exist/); }
         else assert.equal(x.q('.hat-l').dataset.state, 'warn');
-        if (variant === 'tile') assert.match(x.q('.hat-l-secondary').textContent, /Wybrany obszar nie istnieje|The chosen area does not exist/);
+        if (variant !== 'full') { assert.match(x.root.textContent, /Obszar nie istnieje|Area not found/); assert.doesNotMatch(x.root.textContent, /Brak problemów|No problems/); }
       } finally { x.close(); }
     }
   }
