@@ -29,7 +29,8 @@ from homeassistant.components import frontend
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_interval
-from homeassistant.helpers.storage import Store
+
+from .disk_store import DiskStore
 
 CARD_FILENAME = "ha-device-health.js"
 CARD_URL = "/ha_device_health/ha-device-health.js"
@@ -82,8 +83,8 @@ class _ResourceOwnership:
         # fails can take back exactly those.
         self.created: list[dict[str, str]] = []
 
-    def store(self) -> Store:
-        return Store(self.hass, 1, OWNERSHIP_KEY, private=True, atomic_writes=True)
+    def store(self) -> DiskStore:
+        return DiskStore(self.hass, 1, OWNERSHIP_KEY, private=True, atomic_writes=True)
 
     async def load(self) -> list[dict[str, str]]:
         data = await self.store().async_load()

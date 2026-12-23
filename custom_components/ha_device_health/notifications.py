@@ -26,19 +26,22 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from contextlib import contextmanager
+from copy import deepcopy
 from datetime import timedelta
 
 from homeassistant.core import CoreState, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.start import async_at_started
-from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import notify_model
 from .const import DOMAIN, SIGNAL
+from .disk_store import DiskStore
 from .model import details, follow_up, problem_sources
 
 _LOGGER = logging.getLogger(__name__)
@@ -58,15 +61,27 @@ SHOWN_KEY = f"{DOMAIN}_notification_shown"
 SHARED_KEY = f"{DOMAIN}_notification_data"
 # A notify action that has not answered by then counts as failed.
 PHONE_TIMEOUT = 30
+# Settings that are not confirmed on disk by then count as not saved.
+SAVE_TIMEOUT = 15
+
+
+class NotSavedError(Exception):
+    """The settings are not on disk; the previous ones still apply."""
 
 
 class Shared:
     """What two runs share while a reload overlaps a slow message to a phone."""
 
     def __init__(self):
-        # The stored data, read once: a check and a closed notification can be
-        # saved at the same time and must not overwrite each other.
+        # The data in use: a check and a closed notification can be saved at the
+        # same time and must not overwrite each other.
         self.raw = None
+        # The content of the file as last read or confirmed. Anything else found
+        # there was put there by somebody else, for example from a backup.
+        self.saved = None
+        self.save_failed = False
+        # One read or write of the file at a time.
+        self.io = asyncio.Lock()
         # A user closed the notification.
         self.dismissed = False
         # How many checks or saves are running, and the phones being called right now.
@@ -84,7 +99,28 @@ class Shared:
 
 def notification_store(hass):
     """Kept when the integration is removed, so a re-added entry keeps the settings."""
-    return Store(hass, 1, STORE_KEY, private=True, atomic_writes=True)
+    return DiskStore(hass, 1, STORE_KEY, private=True, atomic_writes=True)
+
+
+def _usable(data):
+    return isinstance(data, dict) and all(isinstance(data.get(key, {}), dict) for key in ("settings", "memory"))
+
+
+async def _async_read(hass, store):
+    """The stored data, or None. A file that cannot be used is kept as a copy, like Home Assistant does."""
+    try:
+        data = await store.async_load()
+        if data is None or _usable(data):
+            return data
+    except (LookupError, TypeError, AttributeError, ValueError, NotImplementedError):
+        pass  # JSON, but not a file of this Store.
+    except HomeAssistantError as err:
+        if isinstance(err.__cause__, OSError):
+            raise  # The disk, not the content.
+    aside = f"{store.path}.corrupt.{dt_util.utcnow().isoformat()}"
+    await hass.async_add_executor_job(os.replace, store.path, aside)
+    _LOGGER.warning("Device Health cannot use %s; it is kept as %s", store.path, aside)
+    return None
 
 
 def _device_name(device):
@@ -163,41 +199,83 @@ class ProblemNotifier:
         # Listed items without a name or level yet, right after a start.
         self._gaps = set()
         self._shared = hass.data.setdefault(SHARED_KEY, Shared())
-        if not self._shared.busy:
-            # Nothing of the previous run is still working: start from the disk.
-            self._shared.raw, self._shared.dismissed = None, False
+        if not self._shared.busy and self._shared.raw == self._shared.saved:
+            # Nothing of the previous run is still working or unsaved: start from the disk.
+            self._shared.raw, self._shared.saved, self._shared.dismissed = None, None, False
 
     async def async_load(self):
-        shared = self._shared
-        if shared.raw is None:
-            raw = await self.store.async_load()
-            if shared.raw is None:
-                shared.raw = raw if isinstance(raw, dict) else {}
-                shared.dismissed = shared.dismissed or notify_model.memory(shared.raw.get("memory"))["dismissed"]
-        return shared.raw
+        """The data in use, after a look at the disk."""
+        async with self._shared.io:
+            await self._async_adopt()
+        return self._shared.raw
 
-    async def _async_save(self, raw):
+    async def _async_adopt(self):
+        """Take over a file that is not the one last read or saved.
+
+        It can be put back from a backup while Home Assistant runs. Its settings
+        apply, and problems it knows are not reported again.
+        """
+        shared = self._shared
+        stored = await _async_read(self.hass, self.store)
+        if shared.raw is None:
+            shared.raw = deepcopy(stored) if stored else {}
+            shared.dismissed = shared.dismissed or notify_model.memory(shared.raw.get("memory"))["dismissed"]
+        elif stored is not None and stored != shared.saved:
+            if "settings" in stored:
+                shared.raw["settings"] = deepcopy(stored["settings"])
+            shared.raw["memory"] = notify_model.dump_memory(notify_model.merge(
+                {**notify_model.memory(shared.raw.get("memory")), "dismissed": shared.dismissed},
+                notify_model.memory(stored.get("memory"))))
+            shared.dismissed = shared.raw["memory"]["dismissed"]
+            _LOGGER.info("Device Health took over the notification data found in %s", self.store.path)
+        shared.saved = stored
+
+    async def _async_save(self, settings=None):
+        """Write the data and read it back; Home Assistant only logs a failed write.
+
+        New settings are used only when they are confirmed on disk. The memory
+        stays in use and the next check saves it again.
+        """
+        shared = self._shared
         try:
-            # A copy: Home Assistant writes it in another thread while raw may change.
-            await self.store.async_save(dict(raw))
-        except BaseException:
-            self._shared.raw = None  # Not saved: go on from what is on disk.
-            raise
+            async with asyncio.timeout(SAVE_TIMEOUT), shared.io:
+                if self.hass.is_stopping:
+                    raise OSError("Home Assistant is stopping")  # It puts the write off.
+                await self._async_adopt()
+                # A copy: Home Assistant writes it in another thread while raw may change.
+                data = deepcopy(shared.raw if settings is None else {**shared.raw, "settings": settings})
+                await self.store.async_save(data)
+                shared.saved = await self.store.async_load()
+                if shared.saved != data:
+                    raise OSError("the file was not written")
+                if settings is not None:
+                    shared.raw["settings"] = settings
+                shared.save_failed = False
+        except Exception as err:  # noqa: BLE001 - e.g. a full disk
+            if settings is not None:
+                raise NotSavedError from err
+            if not shared.save_failed:  # Logged once; every check tries again.
+                shared.save_failed = True
+                _LOGGER.warning("Device Health could not save its notification memory (%s); the next check tries again",
+                                str(err) or type(err).__name__)
 
     async def async_settings(self):
         return notify_model.settings((await self.async_load()).get("settings"))
 
     async def async_save_settings(self, value):
         config = notify_model.validate(value)
-        async with self._lock:
-            with self._shared.work():
-                raw = await self.async_load()
-                raw["settings"] = config
-                if not config["persistent"] and self._existing() is not None:
-                    # The channel is off: its old list must not stay on screen.
-                    self._dismiss()
-                    self._shown = None
-                await self._async_save(raw)
+        try:
+            async with asyncio.timeout(SAVE_TIMEOUT), self._lock:
+                with self._shared.work():
+                    await self._async_save(config)
+                    if not config["persistent"] and self._existing() is not None:
+                        # The channel is off: its old list must not stay on screen.
+                        self._dismiss()
+                        self._shown = None
+        except (TimeoutError, NotSavedError) as err:
+            _LOGGER.error("Device Health could not confirm that the notification settings were saved (%s)",
+                          err.__cause__ or "no answer from the disk")
+            raise NotSavedError from err
         self.schedule()
         return config
 
@@ -227,7 +305,7 @@ class ProblemNotifier:
                 raw = await self.async_load()
                 if self._shared.dismissed:  # Nothing new was shown meanwhile.
                     raw["memory"] = notify_model.dump_memory({**notify_model.memory(raw.get("memory")), "dismissed": True})
-                    await self._async_save(raw)
+                    await self._async_save()
         except Exception:  # noqa: BLE001 - the next check saves it
             _LOGGER.warning("Device Health could not save that its notification was closed", exc_info=True)
 
@@ -361,10 +439,10 @@ class ProblemNotifier:
     async def _async_save_memory(self, raw, record):
         # The current value: a user may have closed the notification meanwhile.
         stored = notify_model.dump_memory({**record, "dismissed": self._shared.dismissed})
-        if stored == raw.get("memory") or (raw.get("memory") is None and not any(stored.values())):
-            return
-        raw["memory"] = stored
-        await self._async_save(raw)
+        if raw.get("memory") is not None or any(stored.values()):
+            raw["memory"] = stored
+        if raw != (self._shared.saved or {}):  # Also what an earlier save could not write.
+            await self._async_save()
 
     def _language(self):
         return notify_model.language(getattr(self.hass.config, "language", None))

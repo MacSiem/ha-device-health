@@ -145,6 +145,23 @@ def dump_memory(record):
     }
 
 
+def merge(record, found):
+    """The memory in use plus the problems another one (a file put back from a backup) had reported.
+
+    Its messages still waiting for phones are left out: they may have arrived since.
+    """
+    known, more = set(record["notified"]), set(found["notified"]) - set(record["notified"])
+    result = {**record, "notified": sorted(known | more)}
+    for key in ("since", "cleared", "missing", "silent", "sources"):
+        result[key] = {**{item: value for item, value in found[key].items() if item in more}, **record[key]}
+    for item in more & set(found["since"]):
+        result["since"][item] = found["since"][item]
+    result["entities"] = {**found["entities"], **record["entities"]}
+    # Closed by a user with everything that is reported now on the list.
+    result["dismissed"] = record["dismissed"] or (found["dismissed"] and known <= set(found["notified"]))
+    return result
+
+
 def rename(record, renames):
     """The same memory after entity IDs changed (old: new)."""
     if not renames:

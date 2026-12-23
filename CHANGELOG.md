@@ -10,6 +10,8 @@
 - Household members are told to ask an administrator instead of getting instructions only an administrator can follow.
 - The notification settings and the README say that every Home Assistant user can see the Home Assistant notification with the device names.
 - The automations created from the card report a battery exactly at the threshold too, and show one notification per entity instead of a growing pile. The preview says how the offline automation differs from the card. Create them again from the card to update existing ones.
+- The offline automation created from the card also watches binary sensors, including connection sensors, and no longer the sun, Device Health itself or entities without a device. It still reports only "unavailable". Create it again from the card to update an existing one.
+- Creating the automations again keeps what you changed in them (name, mode, conditions, texts, added triggers and actions) and updates the entity list, threshold and time. If the existing automation cannot be read, nothing is written.
 - Large installations: with 5000 entities the card spends much less time on each Home Assistant update.
 
 **Fixed**
@@ -31,6 +33,8 @@
 - Only valid feature access settings are copied and brought back. The copy is updated after the settings are saved. If it cannot be updated, it is deleted; if that fails too, the previous settings are written back and the card says that nothing was saved. Only when the settings file was damaged before, the new settings stay, the log has a warning, and until the next start an older copy could still come back if the file is damaged again.
 - If the copy cannot be written while you remove the integration (for example a full disk), the settings file itself is kept as the copy, so adding Device Health again does not bring back older settings. Only if that fails too, an older copy stays and the log has a warning.
 - Saving **Feature access** is confirmed by reading the file back. If it could not be written (for example a full disk), the previous settings and their copy stay as they were, so a failed save does not open access. Only if the file cannot be read back at all, the new settings may already apply although the card says they were not saved. The card says "Settings were not saved. Check the free disk space and the Home Assistant log, then save again." and keeps your choices.
+- **Notification settings** say "Saved." only after the settings were read back from the disk. Before, a full disk also gave "Saved." and the old settings came back after a restart. Now the card says that the previous settings still apply and what to check, and keeps your choices.
+- A notification or access settings file put back from a backup while Home Assistant is running is read instead of being silently overwritten. A notification file that cannot be used is kept as a `.corrupt` copy.
 - When a `notify` service fails, the log names the service and the kind of error, without details that could quote the message; those are in the debug log.
 - One failed check of access no longer closes the card; a second one in a row does. Notification settings that are not saved yet survive it, and saving **Feature access**.
 - Small card sizes no longer say "No diagnostics access" when access could not be read, or "Loading…" forever when the device list fails. They say "Could not read" and try again by themselves.
@@ -39,6 +43,10 @@
 - Choices in **Feature access** that are not saved yet survive a change of tab.
 - Keyboard focus stays in place after saving, changing the page or a filter, and hiding an alert, and the text cursor stays in place while you type user IDs.
 - An entity set in the card that does not exist is named in every card size, unless Device Health is not loaded, which is then said instead.
+- An area set in the card that no longer exists is named in every card size, with where to change it. Before, the card showed 0 devices under "All areas".
+- Long names without spaces no longer widen the page in **Network**, the alert history, the area breakdown and the area list.
+- An answer from Home Assistant no longer moves keyboard focus into the card when you are already typing elsewhere, and the **Feature access** buttons are off while their request runs.
+- Polish: the messages name the reload command as Home Assistant does, "Wczytaj ponownie".
 - The README says correctly what stays after removing the integration and how to delete it.
 - If setting up Device Health fails partway, it no longer leaves unfinished entities or a card resource behind.
 - Battery and signal values, status labels, the active tab and highlighted buttons have stronger contrast in the light and dark theme, so they are easy to read.

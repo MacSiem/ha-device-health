@@ -22,4 +22,19 @@ test('card responds to its own width across variants and tabs', {skip:!available
  }finally{await browser.close();}
 });
 
+test('names without spaces never widen the page', {skip:!available,timeout:60000}, async()=>{
+ const browser=await chromium.launch({headless:true,executablePath});
+ try{const page=await browser.newPage();await page.goto('about:blank');await page.addScriptTag({content:readFileSync('ha-device-health.js','utf8')});
+ for(const width of [360,390,600,768]){
+  await page.setViewportSize({width,height:900});
+  const wide=await page.evaluate(async()=>{const long='SensorWithoutSpaces'.repeat(6),at=new Date(Date.now()-9e6).toISOString(),off={state:'off',last_changed:at,last_updated:at};document.body.innerHTML='';document.body.style.margin='8px';const card=document.createElement('ha-device-health');card.setConfig({show_support:false});document.body.append(card);
+   card.hass={language:'en',user:{id:'qa',is_admin:true},connection:{connected:true},areas:{x:{area_id:'x',name:long}},states:{'binary_sensor.qa_link':{entity_id:'binary_sensor.qa_link',...off,attributes:{device_class:'connectivity',ssid:long}},'sensor.qa_signal':{entity_id:'sensor.qa_signal',...off,state:'-90',attributes:{}},'sensor.qa_battery':{entity_id:'sensor.qa_battery',...off,state:'5',attributes:{device_class:'battery',unit_of_measurement:'%',friendly_name:long}}},
+    callWS:async({type})=>type==='config/device_registry/list'?[{id:'d',name:long,area_id:'x',connections:[['mac','aa']]}]:type==='config/entity_registry/list'?['binary_sensor.qa_link','sensor.qa_signal','sensor.qa_battery'].map(entity_id=>({entity_id,device_id:'d'})):[]};
+   await new Promise(resolve=>setTimeout(resolve,100));card._groupByDomain=true;const out=[];
+   for(const tab of ['devices','batteries','network','alerts']){card.setActiveTab(tab);if(document.documentElement.scrollWidth>innerWidth)out.push([tab,document.documentElement.scrollWidth]);}return out;});
+  assert.deepEqual(wide,[],String(width));
+ }
+ }finally{await browser.close();}
+});
+
 test('served bundles stay byte-identical',()=>assert.deepEqual(readFileSync('ha-device-health.js'),readFileSync('custom_components/ha_device_health/www/ha-device-health.js')));

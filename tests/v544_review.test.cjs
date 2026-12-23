@@ -53,9 +53,9 @@ const small = x => [x.q('.hat-l-value')?.textContent, x.q('.hat-l-secondary, .ha
 test('added but not loaded: nothing opens, each reader is told what to do, and it recovers', async () => {
   for (const [language, admin, words] of [
     ['pl', false, /^Integracja Device Health nie jest załadowana\. Poproś administratora o sprawdzenie integracji\.$/],
-    ['pl', true, /nie jest załadowana\. W menu Ustawienia → Urządzenia oraz usługi znajdź „Device Health” i włącz ją albo przeładuj\.$/],
+    ['pl', true, /nie jest załadowana\. W menu Ustawienia → Urządzenia oraz usługi znajdź „Device Health” i włącz ją albo wybierz „Wczytaj ponownie”\.$/],
     ['en', false, /^Device Health is not loaded\. Ask an administrator to check the integration\.$/],
-    ['en', true, /not loaded\. In Settings → Devices & services, find “Device Health” and enable or reload it\.$/]]) {
+    ['en', true, /not loaded\. In Settings → Devices & services, find “Device Health” and enable it or choose “Reload”\.$/]]) {
     const x = await setup({ language, admin, answers: { 'ha_device_health/access': { status: 'not_loaded' } } });
     try {
       assert.match(x.q('.access-container').textContent.trim(), words);

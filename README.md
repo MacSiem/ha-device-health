@@ -302,6 +302,10 @@ box. Nothing to set up: no blueprint and no YAML.
   can arrive again. A phone that did not get the message is tried again, alone:
   after a failure three times within about an hour and a half, and as soon as a
   missing service appears, as long as the problem lasts.
+- **Saved means on disk.** The card says "Saved." only after the settings were read
+  back from the disk. If that fails (for example a full disk), it says "Settings were not
+  saved, the previous ones still apply. Check the free disk space and the Home Assistant
+  log, then save again." and keeps your choices on screen.
 - **Test.** **Save and send a test** saves the settings shown, sends a test through
   them and shows what was sent, skipped or failed.
 - **Turn off.** Each problem type (offline, low battery) and the Home Assistant
@@ -327,6 +331,8 @@ Ustawienia powiadomień** może wybrać telefony (usługi `notify`), wyłączyć
 poszczególne rodzaje powiadomień i wysłać powiadomienie testowe. Usługa, która nie
 odpowie w ciągu 30 sekund, jest traktowana jak błąd i próbowana ponownie; pozostałe
 telefony, powiadomienie w Home Assistant i zapis ustawień na nią nie czekają.
+Karta pisze „Zapisano.” dopiero po odczytaniu ustawień z dysku; gdy zapis się nie uda,
+mówi, że nadal działają poprzednie i co sprawdzić, a Twój wybór zostaje na ekranie.
 
 Gdy zapisanych ustawień dostępu nie da się odczytać ani przywrócić, karta jest zamknięta
 dla wszystkich, a komunikat w menu Ustawienia → System → Naprawy mówi, co zrobić:
@@ -371,7 +377,8 @@ the card says "Totals off · Ask an administrator to turn them on" (an
 administrator sees "Enable in Device Health options"). If access or the device
 list could not be read, the card says "Could not read" and tries again by itself.
 If an entity set in the card, for example `tap_entity`, does not exist, the card
-names it.
+names it. If the area set in the card (`area_id`) no longer exists, the card says so
+and where to change it.
 
 The default heading and visual editor follow your Home Assistant language
 (English or Polish). Set `title` to keep your own heading in either language;
@@ -427,8 +434,12 @@ The standard UI automation configuration must be available, usually through
 or reload errors are shown in the card; review an error before retrying.
 
 The battery automation triggers when a reading drops to the low battery threshold
-or below it, like the card. The offline automation counts differently from the
-card: it watches the generated entity list for `unavailable` for the configured
+or below it, like the card. The offline automation lists the entities that belong
+to a device in the card: `device_tracker`, `binary_sensor` (also connection sensors),
+`switch`, `light`, `climate` and `sensor`. It leaves out battery and signal readings
+(entity IDs ending in `_battery` or `_signal`), entities without a device, the sun and
+Device Health itself. It counts differently from the card: it reports an entity
+that stays `unavailable` for the configured
 duration, and does not report a connection sensor that says disconnected (`off`)
 or a tracker that is away (`not_home`); the card and the problem notifications do.
 There is one notification per entity: a new one replaces the previous one. Existing
@@ -436,7 +447,9 @@ low readings do not by themselves trigger a newly created numeric-state automati
 
 The generator uses one shared pair of automation IDs for the HA instance.
 Creating from another card updates that pair with its thresholds and entity list.
-Re-run it after adding devices. The battery list is limited to the first 150
+Re-run it after adding devices. This updates the entity list, threshold and time and
+keeps what you changed yourself: the name, mode, conditions, your own texts, and
+triggers or actions you added. If the existing automation cannot be read, nothing is written. The battery list is limited to the first 150
 readings, with a warning when it is truncated. Review the preview before saving.
 
 ## FAQ
@@ -490,7 +503,10 @@ problems (device and entity IDs, no names), and a record of the dashboard resour
 Removing the integration deletes only that record. The feature access settings
 (`ha_device_health.recovery`) and the notification file
 (`ha_device_health.notifications`) stay, so that adding Device Health again
-restores them. To delete them too: remove the integration, delete the files whose
+restores them. A notification or access file you put back from a backup while Home
+Assistant is running is read, not overwritten. A notification file that cannot
+be used is kept next to it as `….corrupt.<time>`, and Device Health goes on with
+the settings in use or the defaults. To delete them too: remove the integration, delete the files whose
 names start with `ha_device_health.` from `.storage`, and restart Home Assistant.
 Recorded history of the device total entities stays in Recorder until it expires
 or you purge it. Every Home Assistant user can read the Home Assistant

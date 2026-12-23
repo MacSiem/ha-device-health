@@ -20,12 +20,17 @@ const SPOTS = [
     "      .pagination-btn:hover:not(:disabled) {\n        background: var(--pc);\n        color: white;\n        border-color: var(--pc);"],
   ["letter-spacing: -0.02em;  background: linear-gradient(135deg, #4f46e5, #be185d);  -webkit-background-clip: text; background-clip: text; color: transparent;  display: flex;",
     "letter-spacing: -0.02em;  background: linear-gradient(135deg, #6366f1, #ec4899);  -webkit-background-clip: text; background-clip: text; color: transparent;  display: flex;"],
+  // Names without spaces break instead of widening the page.
+  ["\n      /* A name without spaces breaks instead of widening the page. */\n      .network-item, .alert-history-item, .area-breakdown, .area-breakdown > div { min-width: 0; overflow-wrap: anywhere; }\n      :host .area-control select { flex: 0 1 auto; }", ""],
 ];
 function contrastBack(html, name) {
   for (const [now, before] of SPOTS) {
     if (html.split(now).length !== 2) throw new Error(`${name}: one contrast rule expected: ${now}`);
     html = html.replace(now, () => before);
   }
+  html = html.replaceAll('<div class="network-item" style="', '<div style="').replaceAll('<div class="alert-history-item" style="', '<div style="')
+    .replaceAll('align-items:center;gap:8px;margin-bottom:4px;', 'align-items:center;margin-bottom:4px;')
+    .replaceAll('font-weight:600;color:var(--tc);min-width:0;', 'font-weight:600;color:var(--tc);').replaceAll('font-weight:500;white-space:nowrap;">', 'font-weight:500;">');
   return html
     .replace(/(class="battery-percent" style="color: |<span style="font-size:12px;color:)var\(--(success|primary|warning|error)-text\)/g, (match, start, kind) =>
       start + { success: '#10B981', primary: '#3B82F6', warning: '#F59E0B', error: '#EF4444' }[kind]);

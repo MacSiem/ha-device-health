@@ -9,11 +9,11 @@ from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, SupportsResponse,
 from homeassistant.exceptions import ServiceValidationError, Unauthorized, UnknownUser
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.storage import Store
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 from .const import AGGREGATE_KEYS, DAMAGED_ACCESS_ISSUE, DOMAIN, SERVICE_REFRESH, SIGNAL, battery_threshold, global_aggregates
+from .disk_store import DiskStore
 from .model import may_affect
 from . import frontend, native, notifications, recovery, websocket_api
 
@@ -27,11 +27,11 @@ RECOVERY_KEY = f"{DOMAIN}.recovery"
 
 
 def _access_store(hass, entry):
-    return Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.access", private=True, atomic_writes=True)
+    return DiskStore(hass, 1, f"{DOMAIN}.{entry.entry_id}.access", private=True, atomic_writes=True)
 
 
 def _recovery_store(hass):
-    return Store(hass, 1, RECOVERY_KEY, private=True, atomic_writes=True)
+    return DiskStore(hass, 1, RECOVERY_KEY, private=True, atomic_writes=True)
 
 
 def _delete_retired_issues(hass):

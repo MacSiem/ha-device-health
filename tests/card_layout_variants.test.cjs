@@ -107,7 +107,7 @@ for (const source of SOURCES) {
       assert.equal(warn.root.querySelector('.hat-l-value').textContent, '2 problems');
       assert.equal(warn.root.querySelector('.hat-l-secondary').textContent, '2 low batteries');
     } finally { warn.dom.window.close(); }
-    const ok = cardWith(source, { variant: 'tile', battery_warning: 4, area_id: 'none-here' }, FLEET);
+    const ok = cardWith(source, { variant: 'tile', battery_warning: 4, area_id: 'empty' }, { ...FLEET, hassExtra: { areas: { empty: { area_id: 'empty', name: 'Empty' } } } });
     try {
       assert.equal(ok.root.querySelector('.hat-l').dataset.state, 'ok');
       assert.equal(ok.root.querySelector('.hat-l-value').textContent, 'No problems');

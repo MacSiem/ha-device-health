@@ -192,6 +192,8 @@ async def _admin_notifier(hass, connection):
 
 
 async def _notifications_reply(hass, connection, msg, work):
+    from .notifications import NotSavedError
+
     try:
         connection.send_result(msg['id'], await work(await _admin_notifier(hass, connection)))
     except PermissionError:
@@ -200,6 +202,8 @@ async def _notifications_reply(hass, connection, msg, work):
         connection.send_error(msg['id'], 'not_loaded', 'Device Health is not loaded')
     except ValueError as err:
         connection.send_error(msg['id'], 'invalid_format', str(err))
+    except NotSavedError:
+        connection.send_error(msg['id'], 'not_saved', 'The settings were not saved')
 
 
 @websocket_api.websocket_command({vol.Required('type'): f'{DOMAIN}/notifications/get'})

@@ -12,7 +12,7 @@ The integrated card uses the capability contract. Release qualification must ver
 
 ## Notification states
 
-What is remembered about one problem (an offline device or a low battery), and what each event does. "Listed" is the notification in Home Assistant; "phones" are the chosen `notify` services. Checks run within 30 seconds of a change and every 5 minutes. Tests: U = `tests/test_v544_notifications.py`, R = `tests_ha/test_v544_review.py`, R2 = `tests_ha/test_v544_review2.py`, S = `tests_ha/test_v544_restart.py`, S2 = `tests_ha/test_v544_restart2.py`, R3 = `tests_ha/test_v544_review3.py`.
+What is remembered about one problem (an offline device or a low battery), and what each event does. "Listed" is the notification in Home Assistant; "phones" are the chosen `notify` services. Checks run within 30 seconds of a change and every 5 minutes. Tests: U = `tests/test_v544_notifications.py`, R = `tests_ha/test_v544_review.py`, R2 = `tests_ha/test_v544_review2.py`, S = `tests_ha/test_v544_restart.py`, S2 = `tests_ha/test_v544_restart2.py`, R3 = `tests_ha/test_v544_review3.py`, D = `tests_ha/test_v544_disk.py`.
 
 Each phone is called on its own, in the background, for at most 30 seconds. The notification in Home Assistant, the other phones, saving the settings, a reload and stopping Home Assistant never wait for it.
 
@@ -48,6 +48,10 @@ Each phone is called on its own, in the background, for at most 30 seconds. The 
 | phone does not answer | reload | not called a second time meanwhile; the others get new problems | R3 `silent_phone_and_a_reload` |
 | phone does not answer | settings saved, phone unselected | saved at once; that phone is not tried again | R3 `silent_phone_that_is_unselected` |
 | phone does not answer | Home Assistant stops | the call is cancelled; sent again after the start, only to that phone | R3 `silent_phone_when_home_assistant_stops` |
+| any | settings saved, disk full or no answer within 15 seconds, or Home Assistant is stopping | the answer is `not_saved`; the previous settings stay in use and on disk; if a write that took too long still finishes, the file decides at the next check | D `do_not_reach_the_disk`, `does_not_answer`, `while_home_assistant_stops` |
+| any | memory cannot be written | kept in use, nothing is sent twice, the next check writes it; one warning in the log | D `full_disk_neither_repeats` |
+| any | file put back from a backup while Home Assistant runs | its settings apply and its memory is merged; never overwritten unread | D `put_back_while_running`, `put_back_later` |
+| any | file that cannot be used | kept as `<name>.corrupt.<time>`, with a warning; the settings in use or the defaults go on | D `unusable_notification_file` |
 | phone does not answer | test message | the others get it at once; the answer names the failed phone after 30 seconds | R3 `test_message_does_not_wait` |
 
 ## Packaging and migration validation

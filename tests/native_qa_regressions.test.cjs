@@ -21,6 +21,7 @@ const records = type => type === 'config/device_registry/list' ? [{ id: 'qa-devi
   : ['primary', 'secondary'].map(suffix => ({ entity_id: 'sensor.qa_battery_' + suffix, device_id: 'qa-device' }));
 function preview(card, hass) {
   card.hass = hass; card.setActiveTab('alerts');
+  card._entityRegistry.set('switch.qa_plug', { entity_id: 'switch.qa_plug', device_id: 'plug' }); card._deviceRegistry.set('plug', { id: 'plug', name: 'Plug' });
   card.shadowRoot.querySelector('.background-alerts-generate').click();
 }
 function key(dom, el, value, shiftKey = false) {
