@@ -4,6 +4,7 @@ Files are really on disk (see test_v544_restart). With the frozen clock a silent
 reaches its time limit only when the test moves the clock.
 """
 import asyncio
+import itertools
 import json
 import time
 from contextlib import asynccontextmanager
@@ -16,6 +17,7 @@ from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import CoreState
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.storage import Store
 from homeassistant.util.file import WriteError
 
 from custom_components.ha_device_health import websocket_api
@@ -430,6 +432,144 @@ async def test_settings_that_are_not_on_disk_are_not_reported_as_saved(access, b
         assert (json.loads(copy.read_text())["data"]["access"] == {"policy": WIDE, "revision": 1}) if before == "saved" else not copy.exists()
         assert await item.save(STRICT, revision) == {"revision": revision + 1}
         assert await item.member_reads() is False and item.issues() == (False, 0)
+
+
+def _admin_only(*features):
+    return {"schema": 1, "features": {name: {"read": {"mode": "admin"}} for name in features}}
+
+
+# Every rule set gives a household member another (diagnostics, history).
+CLOSED, OPEN = "invalid_policy", (True, True)
+OLD, NEW = _admin_only("diagnostics"), _admin_only("history")
+COPIES = {"wider": (_admin_only(), OPEN), "narrower": (_admin_only("diagnostics", "history"), (False, False)), "none": None, "damaged": None}
+SEEN_OLD, SEEN_NEW = (False, True), (True, False)
+
+
+async def _seen(item):
+    reply = await item.ask(websocket_api.access, item.member)
+    return reply if isinstance(reply, str) else (reply["features"]["diagnostics"]["read"], reply["features"]["history"]["read"])
+
+
+def _file(key, data):
+    return json.dumps({"version": 1, "minor_version": 1, "key": key, "data": data})
+
+
+@pytest.mark.parametrize("copy", COPIES)
+@pytest.mark.parametrize("main", ["good", "missing", "not_json", "not_settings"])
+async def test_every_failure_of_a_save_keeps_the_last_valid_rules(access, main, copy):
+    """{file} x {copy} x {file write} x {copy write} x {copy delete}"""
+    real_write, real_remove = Store._async_write_data, Store.async_remove
+    async with access() as item:
+        main_key, copy_key = f"{DOMAIN}.{item.entry_id}.access", f"{DOMAIN}.recovery"
+        copy_path = item.folder / copy_key
+        for write_main, write_copy, delete_copy in itertools.product([True, False], repeat=3):
+            case = f"write_main={write_main} write_copy={write_copy} delete_copy={delete_copy}"
+            for path in item.folder.glob(f"{DOMAIN}.*"):
+                if path.name.startswith((main_key, copy_key)):
+                    path.unlink()
+            text = {"good": _file(main_key, {"policy": OLD, "revision": 4}), "not_json": "{broken", "not_settings": "[]"}.get(main)
+            if text:
+                item.path.write_text(text)
+            rules = COPIES[copy]
+            if rules or copy == "damaged":
+                copy_path.write_text(_file(copy_key, {"access": {"policy": rules[0] if rules else {"schema": 9}, "revision": 3}}))
+            copy_text = copy_path.read_text() if copy_path.exists() else None
+
+            async def write(store, *args):
+                if (store.key == main_key and not write_main) or (store.key == copy_key and not write_copy):
+                    raise WriteError("full")
+                await real_write(store, *args)
+
+            async def remove(store):
+                if store.key == copy_key and not delete_copy:
+                    raise OSError("read-only")
+                await real_remove(store)
+
+            restored = bool(rules) and main in ("missing", "not_json")
+            if main == "good":
+                before = SEEN_OLD
+            elif restored:
+                before = rules[1] if write_main else CLOSED
+            else:
+                before = OPEN if main == "missing" else CLOSED  # Nothing saved, or damaged.
+            # An old copy that cannot go: back to the rules before, if there are any.
+            stuck = bool(rules) and not write_copy and not delete_copy and main != "not_settings"
+            saved = write_main and not stuck
+            now = SEEN_NEW if saved else before
+            later = rules[1] if restored and not saved else now
+
+            with patch.object(Store, "_async_write_data", write), patch.object(Store, "async_remove", remove):
+                assert await _seen(item) == before, case
+                revision = (await item.ask(websocket_api.get_policy))["revision"]
+                assert await item.save(NEW, revision) == ({"revision": revision + 1} if saved else "not_saved"), case
+                assert await _seen(item) == now, case
+            if not write_main:
+                assert (copy_path.read_text() if copy_path.exists() else None) == copy_text, f"{case}: the copy was changed"
+            assert await _seen(item) == later, case
+            await item.reload()
+            assert await _seen(item) == later, case
+            if later != CLOSED and item.path.exists():
+                # The copy now has the same rules, whatever was there before.
+                item.path.write_text("{broken")
+                assert await _seen(item) == later, case
+
+
+async def test_a_crash_between_the_two_files_keeps_the_new_rules(access):
+    async with access() as item:
+        await item.data["recovery"].async_save({"access": {"policy": WIDE, "revision": 1}})
+        await item.data["store"].async_save({"policy": STRICT, "revision": 2})
+        await item.reload()
+        assert await item.member_reads() is False
+        item.path.write_text("{broken")
+        assert await item.member_reads() is False
+
+
+@pytest.mark.parametrize("failures", [1, 2])
+async def test_a_failed_read_after_a_good_write_is_tried_again(access, failures):
+    async with access() as item:
+        assert await item.save(WIDE, 0) == {"revision": 1}
+        store, left = item.data["store"], []
+        load, write = store.async_load, store._async_write_data
+
+        async def written(*args):
+            await write(*args)
+            left.extend([True] * failures)
+
+        async def flaky():
+            if left:
+                left.pop()
+                raise OSError("read")
+            return await load()
+
+        with patch.object(store, "_async_write_data", written), patch.object(store, "async_load", flaky):
+            answer = await item.save(STRICT, 1)
+        copy = json.loads((item.folder / f"{DOMAIN}.recovery").read_text())["data"]["access"]
+        assert await item.member_reads() is False
+        if failures == 1:
+            assert answer == {"revision": 2} and copy == {"policy": STRICT, "revision": 2}
+        else:  # Not known: no success is claimed and the copy waits for the next start.
+            assert answer == "not_saved" and copy == {"policy": WIDE, "revision": 1}
+            await item.reload()
+            assert json.loads((item.folder / f"{DOMAIN}.recovery").read_text())["data"]["access"]["policy"] == STRICT
+
+
+async def test_removal_keeps_an_old_copy_that_cannot_be_updated(access):
+    async def fail(*_args):
+        raise WriteError("full")
+
+    async with access() as item:
+        assert await item.save(STRICT, 0) == {"revision": 1}
+        await item.data["store"].async_save({"policy": OLD, "revision": 2})
+        real = Store._async_write_data
+
+        async def write(store, *args):
+            await (fail() if store.key.endswith(".recovery") else real(store, *args))
+
+        with patch.object(Store, "_async_write_data", write):
+            assert await item.hass.config_entries.async_remove(item.entry_id)
+        await item.hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+        await item.hass.async_block_till_done()
+        assert await item.member_reads() is False
 
 
 async def test_a_save_while_home_assistant_stops_is_not_confirmed(access):

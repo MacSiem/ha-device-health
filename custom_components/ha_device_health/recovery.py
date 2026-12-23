@@ -5,7 +5,7 @@ deleted it, so adding Device Health again started from the defaults. Now the
 policy is copied to a recovery Store on removal and restored into the new
 entry, like Storage Monitor keeps its data. Since 5.4.4 the copy is also kept
 while the entry exists and replaces a damaged access file; only valid settings are
-copied and restored, and a copy that cannot be updated is deleted. Notification settings live in a
+copied and restored, and after a save a copy that cannot be updated is deleted. Notification settings live in a
 Store that is not tied to the entry and are never deleted on removal.
 """
 import glob
@@ -60,6 +60,17 @@ async def async_damaged(hass, access_store):
     return await hass.async_add_executor_job(check)
 
 
+async def _async_on_disk(store, data):
+    """Whether the file holds data; read once more when the first answer is not yes."""
+    for _ in range(2):
+        try:
+            if await store.async_load() == data:
+                return True
+        except Exception:  # noqa: BLE001 - reported by the caller
+            _LOGGER.debug("Device Health could not read back %s", getattr(store, "key", ""), exc_info=True)
+    return False
+
+
 async def async_save(store, data):
     """Save and read back; whether data is really on disk.
 
@@ -67,10 +78,9 @@ async def async_save(store, data):
     """
     try:
         await store.async_save(data)
-        return await store.async_load() == data
-    except Exception:  # noqa: BLE001 - reported by the caller
+    except Exception:  # noqa: BLE001 - what is on disk decides
         _LOGGER.warning("Device Health could not write its settings", exc_info=True)
-        return False
+    return await _async_on_disk(store, data)
 
 
 async def async_copy(access, recovery_store):
@@ -99,35 +109,38 @@ async def async_delete_copy(recovery_store):
         raise CopyError("The old copy of the access settings could not be deleted") from err
 
 
-async def async_save_settings(access, access_store, recovery_store):
-    """Save new access settings and their copy; whether they apply now.
+async def _async_valid(store, key=None):
+    """The valid access settings in a file, or None."""
+    try:
+        raw = await store.async_load()
+    except Exception:  # noqa: BLE001 - damaged or unreadable
+        return None
+    if key:
+        raw = raw.get(key) if isinstance(raw, dict) else None
+    return raw if valid_access(raw) else None
 
-    Otherwise the settings on disk stay as they were, and so does the copy: a
-    copy of settings that were not saved must not replace the real ones later.
+
+async def async_save_settings(access, access_store, recovery_store):
+    """Save new access settings and their copy; whether the new ones apply now.
+
+    The settings first, and the copy only when they are confirmed on disk: until
+    then the copy may be the last valid version. After a crash in between, the
+    next start updates the copy.
     """
+    before = await _async_valid(access_store)
+    kept = await _async_valid(recovery_store, "access")
+    if not await async_save(access_store, access):
+        return False
     try:
-        before = await access_store.async_load()
-    except Exception:  # noqa: BLE001 - damaged settings are being replaced
-        before = None
-    try:
-        kept = await recovery_store.async_load()
-    except Exception:  # noqa: BLE001 - an unreadable copy is replaced
-        kept = None
-    kept = kept.get("access") if isinstance(kept, dict) else None
-    try:
-        # The copy first: when an old one, which may allow more, can neither be
-        # updated nor deleted, nothing is saved.
         await async_copy(access, recovery_store)
-        if await async_save(access_store, access):
-            return True
-        old = next((item for item in (before, kept) if valid_access(item)), None)
-        if old is None:
-            await async_delete_copy(recovery_store)
-        else:
-            await async_copy(old, recovery_store)
+        return True
     except CopyError:
         _LOGGER.warning("Device Health could not update or delete the copy of its access settings", exc_info=True)
-    return False
+    if kept is None or kept["policy"] == access["policy"] or before is None:
+        # Nothing that could come back, or nothing to go back to: before, access was closed.
+        return True
+    # The old copy may allow more than the new settings: go back to the settings it belongs to.
+    return not await async_save(access_store, before) and await _async_on_disk(access_store, access)
 
 
 async def async_keep(access_store, recovery_store):
@@ -146,14 +159,20 @@ async def async_keep(access_store, recovery_store):
     if not valid_access(raw):
         _LOGGER.warning("Device Health kept its access settings file, it is not valid")
         return False
-    if not await async_copy(raw, recovery_store):
+    # An old copy stays when it cannot be updated: without one, adding Device
+    # Health again would start with the defaults, which allow everyone everything.
+    if not await _async_on_disk(recovery_store, {"access": raw}) and not await async_save(recovery_store, {"access": raw}):
+        _LOGGER.warning("Device Health kept its access settings file, it could not be copied")
         return False
     await access_store.async_remove()
     return True
 
 
 async def async_restore(access_store, recovery_store):
-    """An entry without access settings takes the recovered ones, if valid; the copy stays."""
+    """An entry without access settings takes the recovered ones; the copy stays.
+
+    Returns whether there was a valid copy; it may still not be written (full disk).
+    """
     try:
         if await async_load_access(access_store) is not None:
             return False
@@ -170,5 +189,5 @@ async def async_restore(access_store, recovery_store):
     access = raw.get("access") if isinstance(raw, dict) else None
     if not valid_access(access):
         return False
-    await access_store.async_save(access)
+    await async_save(access_store, access)
     return True

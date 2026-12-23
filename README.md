@@ -259,9 +259,10 @@ it aside as `….access.corrupt.…` and Device Health brings the settings back 
 own copy. Without a copy, or when the file can be read but its content is not valid,
 access stays closed for everyone, and the card asks an administrator to open
 **Feature access** and save the settings again. **Settings → System → Repairs** says
-so too, until the settings are saved or the integration is removed. The copy always
-matches the settings: if it cannot be updated, it is deleted. If the settings cannot be written
-to disk, or an old copy cannot be deleted, the previous settings stay in force; the card says
+so too, until the settings are saved or the integration is removed. The copy is
+changed only after the settings themselves are safely on disk; if it cannot be updated then,
+it is deleted. If the settings cannot be written to disk, or an old copy cannot be deleted,
+the previous settings stay in force and their copy is kept; the card says
 "Settings were not saved. Check the free disk space and the Home Assistant log, then save again."
 and keeps your choices. A new installation has no settings
 file, which is not damage; a file that is simply gone, with no copy and nothing set

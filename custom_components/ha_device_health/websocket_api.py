@@ -26,7 +26,7 @@ async def read_policy(data):
     if raw is None and data.get('recovery') is not None:
         # Missing file: the copy, if there is one (a damaged file is renamed by Home Assistant).
         if await recovery.async_restore(data['store'], data['recovery']):
-            raw = await data['store'].async_load()
+            raw = await recovery.async_load_access(data['store'])
             if raw is None:
                 # The copy could not be written back: closed, not the defaults.
                 raise ValueError('invalid_policy')
@@ -171,7 +171,7 @@ async def set_policy(hass, connection, msg):
             result = {'policy': policy, 'revision': current['revision'] + 1}
             # While Home Assistant stops, a write is put off and cannot be confirmed.
             if hass.is_stopping or not await recovery.async_save_settings(result, data['store'], data['recovery']):
-                _LOGGER.error('Device Health did not save the access settings; the previous ones still apply')
+                _LOGGER.error('Device Health could not confirm that the access settings were saved')
                 connection.send_error(msg['id'], 'not_saved', 'The settings were not saved')
                 return
             ir.async_delete_issue(hass, DOMAIN, DAMAGED_ACCESS_ISSUE)
