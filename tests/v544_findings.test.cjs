@@ -201,3 +201,74 @@ test('a card taken off the page does not join the shared access checks again', a
     assert.equal(x.card._accessPollingConnection, null);
   } finally { x.close(); }
 });
+
+// Large installations: the same data, no later than before, for much less work.
+test('many changes: one reading of the states per refresh, the last value is shown, times stay right', async () => {
+  const x = await setup();
+  try {
+    x.tab('batteries'); x.card.hass = { ...x.hass }; // the first update draws at once
+    const { card, dom, hass } = x, count = { hash: 0, alerts: 0, devices: 0, intl: 0 };
+    const spy = (name, key) => { const own = card[name]; if (own) card[name] = function (...args) { count[key] += 1; return own.apply(this, args); }; };
+    spy('_computeStateHash', 'hash'); spy('_generateAlerts', 'alerts');
+    // The lists are read by both the alerts and the tab: count the passes over the device registry.
+    const values = card._deviceRegistry.values.bind(card._deviceRegistry); card._deviceRegistry.values = () => { count.devices += 1; return values(); };
+    const Format = dom.window.Intl.DateTimeFormat;
+    dom.window.Intl.DateTimeFormat = function (...args) { if (args.length) count.intl += 1; return new Format(...args); };
+    card._throttleMs = 200; card._lastRenderTime = Date.now();
+    let states = hass.states;
+    for (let level = 60; level > 10; level -= 1) {
+      const id = 'sensor.hub_battery'; states = { ...states, [id]: { ...states[id], state: String(level), last_changed: AT, last_updated: AT } };
+      card.hass = { ...hass, states };
+    }
+    assert.equal(count.alerts, 0, 'the refresh waits for the end of the interval');
+    assert.ok(count.hash <= 1, `states compared ${count.hash} times for 50 changes`);
+    await new Promise(resolve => setTimeout(resolve, 260));
+    assert.match(x.q('.dh-tab-region').textContent, /11\s?%/, 'the last value');
+    assert.equal(count.alerts, 1);
+    assert.ok(count.devices <= 3, `${count.devices} passes over the devices for one refresh`);
+    const before = count.intl;
+    card._lastRenderTime = 0;
+    card.hass = { ...hass, states: { ...states, 'sensor.hub_battery': { ...states['sensor.hub_battery'], state: '9' } } };
+    assert.match(x.q('.dh-tab-region').textContent, /9\s?%/, 'a change after a quiet time is shown at once');
+    assert.ok(count.intl - before <= 0, 'formats are made once');
+    // The same value again right after a refresh changes nothing.
+    const alerts = count.alerts; card.hass = { ...card._hass, states: { ...card._hass.states } };
+    assert.equal(count.alerts, alerts);
+  } finally { x.close(); }
+});
+
+test('Home Assistant time counts from the moment its update came, also when it is read later', async () => {
+  const x = await setup();
+  try {
+    const { card, hass, dom } = x, real = dom.window.Date.now;
+    let now = 1000000; dom.window.Date.now = () => now;
+    card._renderScheduled = true;
+    card.hass = { ...hass, states: { ...hass.states, 'sensor.hub_temperature': { ...hass.states['sensor.hub_temperature'], last_updated: '2026-12-23T09:00:00.000Z' } } };
+    now += 4000;
+    assert.equal(card._haClock(), Date.parse('2026-12-23T09:00:04.000Z'));
+    dom.window.Date.now = real;
+  } finally { x.close(); }
+});
+
+test('names are repaired as before', async () => {
+  const x = await setup();
+  try {
+    for (const [name, expected] of [['Salon', 'Salon'], ['100% %41', '100% %41'], ['Łazienka', 'Łazienka'], ['Pokój', 'Pokój'], ['PokÃ³j', 'Pokój'], [undefined, 'undefined'], [12, '12'], ['', '']])
+      for (let i = 0; i < 2; i += 1) assert.equal(x.card._sanitize(name), expected);
+  } finally { x.close(); }
+});
+
+test('a card taken off the page while a refresh waits still refreshes when it is back', async () => {
+  const x = await setup();
+  try {
+    const { card, hass, dom } = x; x.tab('batteries');
+    card._throttleMs = 50; card._lastRenderTime = Date.now();
+    card.remove();
+    const states = { ...hass.states, 'sensor.hub_battery': { ...hass.states['sensor.hub_battery'], state: '44' } };
+    card.hass = { ...hass, states };
+    await new Promise(resolve => setTimeout(resolve, 90));
+    dom.window.document.body.append(card); card._lastRenderTime = 0; card.hass = { ...hass, states: { ...states } };
+    await flush();
+    assert.match(x.q('.dh-tab-region').textContent, /44\s?%/);
+  } finally { x.close(); }
+});

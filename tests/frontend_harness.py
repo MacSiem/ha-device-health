@@ -19,7 +19,8 @@ COMMUNITY = "/local/community/ha-device-health/ha-device-health.js"
 class Store:
     def __init__(self, hass, version, key, **kwargs):
         self.hass = hass
-        self.key = key
+        self.key, self.version = key, version
+        self.path = hass.config.path(".storage", key)
 
     async def async_load(self):
         return deepcopy(self.hass.storage.get(self.key))
@@ -141,7 +142,10 @@ class Harness:
                    "homeassistant.components.frontend": frontend, "homeassistant.components.http": http,
                    "homeassistant.core": core, "homeassistant.helpers": helpers,
                    "homeassistant.helpers.event": event, "homeassistant.helpers.storage": storage}
-        spec = importlib.util.spec_from_file_location("device_health_frontend_test", SOURCE)
+        # A package, because frontend.py imports its own disk_store.
+        package = modules["device_health_test"] = types.ModuleType("device_health_test")
+        package.__path__ = [str(SOURCE.parent)]
+        spec = importlib.util.spec_from_file_location("device_health_test.frontend", SOURCE)
         module = importlib.util.module_from_spec(spec)
         with patch.dict(sys.modules, modules):
             spec.loader.exec_module(module)

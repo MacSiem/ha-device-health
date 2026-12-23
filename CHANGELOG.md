@@ -12,7 +12,7 @@
 - The automations created from the card report a battery exactly at the threshold too, and show one notification per entity instead of a growing pile. The preview says how the offline automation differs from the card. Create them again from the card to update existing ones.
 - The offline automation created from the card also watches binary sensors, including connection sensors, and no longer the sun, Device Health itself or entities without a device. It still reports only "unavailable". Create it again from the card to update an existing one.
 - Creating the automations again keeps what you changed in them (name, mode, conditions, texts, added triggers and actions) and updates the entity list, threshold and time. If the existing automation cannot be read, nothing is written.
-- Large installations: with 5000 entities the card spends much less time on each Home Assistant update.
+- Large installations: with 5000 entities the card spends much less time on each Home Assistant update, and tabs change faster.
 
 **Fixed**
 

@@ -2221,6 +2221,16 @@ const dhAutomationTexts = (pl, battery = '', minutes = '') => {
 };
 const DH_AUTOMATION_TEXTS = [dhAutomationTexts(true, 1, 1), dhAutomationTexts(false, 1, 1)];
 DH_AUTOMATION_TEXTS.push({...DH_AUTOMATION_TEXTS[1], message:{...DH_AUTOMATION_TEXTS[1].message, battery:DH_AUTOMATION_TEXTS[1].message.battery.replace('at or below', 'below')}});
+// 5.4.4: Intl objects are costly to make and the card needs the same few for every
+// row, so they are kept by language and options. Nothing here depends on the device's
+// own time zone: callers pass the zone.
+const _dhIntl = new Map(), _dhSanitized = new Map();
+function dhIntl(type, locale, options) {
+  const key = `${type}|${locale}|${JSON.stringify(options)}`;
+  let made = _dhIntl.get(key);
+  if (!made) { made = new Intl[type](locale, options); _dhIntl.set(key, made); }
+  return made;
+}
 const dhPl = hass => String(hass?.language || hass?.locale?.language || '').startsWith('pl');
 // 5.4.1: decimals and percentages follow the Home Assistant number format
 // (profile setting hass.locale.number_format), like Home Assistant's own
@@ -2234,7 +2244,7 @@ function dhNumber(hass, value, maxDigits = 2, minDigits = 0) {
   const format = hass?.locale?.number_format;
   const locale = format === 'system' ? undefined : DH_NUMBER_LOCALES[format] || hass?.locale?.language || hass?.language || 'en';
   try {
-    return new Intl.NumberFormat(locale, {maximumFractionDigits:maxDigits, minimumFractionDigits:minDigits, ...(format === 'none' ? {useGrouping:false} : {})}).format(number);
+    return dhIntl('NumberFormat', locale, {maximumFractionDigits:maxDigits, minimumFractionDigits:minDigits, ...(format === 'none' ? {useGrouping:false} : {})}).format(number);
   } catch (_) { return String(number); }
 }
 const DH_DEFAULT_PANEL_TITLES = ['device health', 'ha device health', 'stan urządzeń', 'zdrowie urządzeń'];
@@ -2250,7 +2260,7 @@ function dhMeasure(hass, value, unit) {
 }
 function dhCount(count, pl, forms) {
   let rule = 'other';
-  try { rule = new Intl.PluralRules(pl ? 'pl' : 'en').select(count); } catch (_) { rule = count === 1 ? 'one' : 'other'; }
+  try { rule = dhIntl('PluralRules', pl ? 'pl' : 'en').select(count); } catch (_) { rule = count === 1 ? 'one' : 'other'; }
   return `${count} ${forms[rule] ?? forms.other}`;
 }
 
@@ -2920,7 +2930,8 @@ class HADeviceHealth extends HTMLElement {
     }
     this._registrySession = registrySession;
     this._hass = hass;
-    this._haNow(); // note when this device received the latest HA update
+    // When this device received these states; the latest update in them is looked up only when needed.
+    if (this._seenStates !== hass?.states) { this._seenStates = hass?.states; this._seenStatesAt = Date.now(); }
     this._syncPanelToolbarV541();
     if (this._fullDialog?.isConnected) this._fullDialog.hass = hass; else this._fullDialog = null;
     this._placementGuardV53?.observe(hass);
@@ -2938,8 +2949,7 @@ class HADeviceHealth extends HTMLElement {
     if (this._firstRender) {
       this._firstRender = false;
       this._cachedStateHash = this._computeStateHash();
-      this._generateAlerts();
-      this._render();
+      this._run(() => { this._generateAlerts(); this._render(); });
       return;
     }
     // Locale and administrator controls can change without any sensor change.
@@ -2952,6 +2962,8 @@ class HADeviceHealth extends HTMLElement {
       const signature = this._smallEntitySignature();
       if (signature !== this._smallSignature) { this._smallSignature = signature; this._render(); }
     }
+    // A refresh is already on its way and reads the states of that moment.
+    if (this._renderScheduled) return;
     // Check if relevant state actually changed
     const newHash = this._computeStateHash();
     if (this._sameStateSnapshot(newHash, this._cachedStateHash)) { this._cachedStateHash = newHash; return; }
@@ -2959,31 +2971,52 @@ class HADeviceHealth extends HTMLElement {
     // Throttle: only re-render every _throttleMs
     const now = Date.now();
     if (now - this._lastRenderTime < this._throttleMs) {
-      if (!this._renderScheduled) {
-        this._renderScheduled = true;
-        this._renderTimer = setTimeout(() => {
-          this._renderTimer = null;
-          if (!this.isConnected) return;
-          this._renderScheduled = false;
-          this._generateAlerts();
-          if (this._domBuilt) {
-            this._updateContent();
-          } else {
-            this._render();
-          }
-        }, this._throttleMs - (now - this._lastRenderTime));
-      }
+      this._renderScheduled = true;
+      this._renderTimer = setTimeout(() => {
+        this._renderTimer = null;
+        this._renderScheduled = false;
+        if (!this.isConnected) { this._cachedStateHash = null; return; }
+        this._cachedStateHash = this._computeStateHash();
+        this._refresh();
+      }, this._throttleMs - (now - this._lastRenderTime));
       return;
     }
-    this._generateAlerts();
-    if (this._domBuilt) {
-      this._updateContent();
-    } else {
-      this._render();
-    }
+    this._refresh();
   }
 
-  _sanitize(s) { try { return decodeURIComponent(escape(s)); } catch(e) { return s; } }
+  // Repairs UTF-8 text that was read as Latin-1. Plain ASCII and text with any other
+  // letter cannot be that; the rest is tried once per text (a failed try is slow).
+  _sanitize(s) {
+    if (typeof s === 'string' && (/^[\x00-\x7f]*$/.test(s) || /[^\x00-\xff]/.test(s))) return s;
+    let text = _dhSanitized.get(s);
+    if (text === undefined) {
+      try { text = decodeURIComponent(escape(s)); } catch(e) { text = s; }
+      if (_dhSanitized.size > 5000) _dhSanitized.clear();
+      _dhSanitized.set(s, text);
+    }
+    return text;
+  }
+
+  // Alerts and drawing need the same lists; within one synchronous run they are made once.
+  _run(work) {
+    if (this._made) return work();
+    this._made = new Map();
+    try { return work(); } finally { this._made = null; }
+  }
+
+  _once(key, make) {
+    if (!this._made) return make();
+    if (!this._made.has(key)) this._made.set(key, make());
+    return this._made.get(key);
+  }
+
+  // New states or time: the alerts, then the screen.
+  _refresh() {
+    this._run(() => {
+      this._generateAlerts();
+      if (this._domBuilt) this._updateContent(); else this._render();
+    });
+  }
 
   // Same session/epoch pattern as Network Map; this plugin reads native HA
   // registries rather than the integration's list_devices endpoint.
@@ -3830,20 +3863,25 @@ class HADeviceHealth extends HTMLElement {
 
   _historyZone() {
     const zone = this._hass?.config?.time_zone || 'UTC';
-    try { new Intl.DateTimeFormat('en',{timeZone:zone}); return zone; } catch (_) { return 'UTC'; }
+    try { dhIntl('DateTimeFormat', 'en', {timeZone:zone}); return zone; } catch (_) { return 'UTC'; }
+  }
+
+  // This device's own language and time zone, read again for every redraw.
+  _systemFormat() {
+    return this._once('system', () => new Intl.DateTimeFormat().resolvedOptions());
   }
 
   _displayZone() {
-    return this._hass?.locale?.time_zone === 'server' ? this._historyZone() : (new Intl.DateTimeFormat().resolvedOptions().timeZone || this._historyZone());
+    return this._hass?.locale?.time_zone === 'server' ? this._historyZone() : (this._systemFormat().timeZone || this._historyZone());
   }
 
   _historyDate(time, dateOnly = false) {
     if (!dateOnly) return this._alertTime(time);
     const locale = this._hass?.locale || {};
-    const system = new Intl.DateTimeFormat().resolvedOptions();
+    const system = this._systemFormat();
     const language = locale.language || this._hass?.language || system.locale || 'en';
     const dateLanguage = locale.date_format === 'system' ? system.locale : language;
-    return new Intl.DateTimeFormat(dateLanguage, {timeZone:this._displayZone(), year:'numeric', month:'2-digit', day:'2-digit'}).format(time);
+    return dhIntl('DateTimeFormat', dateLanguage, {timeZone:this._displayZone(), year:'numeric', month:'2-digit', day:'2-digit'}).format(time);
   }
 
   // Times shown in the card (alerts, devices, Recorder history): HA language and
@@ -3853,21 +3891,21 @@ class HADeviceHealth extends HTMLElement {
     const time = typeof timestamp === 'number' ? timestamp : Date.parse(timestamp);
     if (!Number.isFinite(time)) return '—';
     const locale = this._hass?.locale || {};
-    const system = new Intl.DateTimeFormat().resolvedOptions();
+    const system = this._systemFormat();
     const language = locale.language || this._hass?.language || system.locale || 'en';
     const zone = this._displayZone();
-    const day = value => new Intl.DateTimeFormat('en-CA', {timeZone:zone, year:'numeric', month:'2-digit', day:'2-digit'}).format(value);
+    const day = value => dhIntl('DateTimeFormat', 'en-CA', {timeZone:zone, year:'numeric', month:'2-digit', day:'2-digit'}).format(value);
     const hourCycle = locale.time_format === '12' ? 'h12' : locale.time_format === '24' ? 'h23' : undefined;
-    const wall = value => new Intl.DateTimeFormat('en-CA', {timeZone:zone, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'}).format(value);
+    const wall = value => dhIntl('DateTimeFormat', 'en-CA', {timeZone:zone, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'}).format(value);
     const repeated = [-3600000, -1800000, 1800000, 3600000].some(shift => wall(time + shift) === wall(time));
     // Like Home Assistant's own times: "5:22:30 PM" on a 12-hour clock, "17:01:05" on 24 hours.
     const clockLanguage = locale.time_format === 'system' ? system.locale : language;
     const clockOptions = {timeZone:zone, hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle, ...(repeated ? {timeZoneName:'shortOffset'} : {})};
-    const twelve = ['h11', 'h12'].includes(new Intl.DateTimeFormat(clockLanguage, clockOptions).resolvedOptions().hourCycle);
-    const clock = new Intl.DateTimeFormat(clockLanguage, {...clockOptions, hour:twelve ? 'numeric' : '2-digit'}).format(time);
+    const twelve = ['h11', 'h12'].includes(dhIntl('DateTimeFormat', clockLanguage, clockOptions).resolvedOptions().hourCycle);
+    const clock = dhIntl('DateTimeFormat', clockLanguage, {...clockOptions, hour:twelve ? 'numeric' : '2-digit'}).format(time);
     // Only the time when HA's latest update and this device agree it is today.
     if (day(time) === day(this._haClock()) && day(time) === day(Date.now())) return clock;
-    return `${new Intl.DateTimeFormat(locale.date_format === 'system' ? system.locale : language, {timeZone:zone, year:'numeric', month:'numeric', day:'numeric'}).format(time)}, ${clock}`;
+    return `${dhIntl('DateTimeFormat', locale.date_format === 'system' ? system.locale : language, {timeZone:zone, year:'numeric', month:'numeric', day:'numeric'}).format(time)}, ${clock}`;
   }
 
   // A recorded state in the user's words (5.4.4): Home Assistant's formatting
@@ -4045,7 +4083,7 @@ class HADeviceHealth extends HTMLElement {
   _historyWeekComparison(result) {
     if (!result) return [];
     const zone=this._historyZone();
-    const parts=time=>Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(time).filter(p=>p.type!=='literal').map(p=>[p.type,Number(p.value)]));
+    const parts=time=>Object.fromEntries(dhIntl('DateTimeFormat', 'en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(time).filter(p=>p.type!=='literal').map(p=>[p.type,Number(p.value)]));
     const midnight=date=>{
       const wanted=Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),date.getUTCDate());
       let guess=wanted;
@@ -4067,7 +4105,9 @@ class HADeviceHealth extends HTMLElement {
     });
   }
 
-  _getDevices() {
+  _getDevices() { return this._once('Devices', () => this._readDevices()); }
+
+  _readDevices() {
     if (!this._hass?.states) return [];
     const statesByDevice = new Map();
     for (const [entityId, entry] of this._entityRegistry) {
@@ -4131,7 +4171,9 @@ class HADeviceHealth extends HTMLElement {
     return Number.isFinite(level) && level >= 0 && level <= 100;
   }
 
-  _getBatteryDevices() {
+  _getBatteryDevices() { return this._once('BatteryDevices', () => this._readBatteryDevices()); }
+
+  _readBatteryDevices() {
     const batteries = [];
 
     if (!this._hass || !this._hass.states) {
@@ -4156,7 +4198,9 @@ class HADeviceHealth extends HTMLElement {
     return batteries;
   }
 
-  _getNetworkDevices() {
+  _getNetworkDevices() { return this._once('NetworkDevices', () => this._readNetworkDevices()); }
+
+  _readNetworkDevices() {
     const networks = {};
     if (!this._hass?.states) return networks;
     const signalValue = value => {
@@ -4245,7 +4289,7 @@ class HADeviceHealth extends HTMLElement {
     if (this.isConnected && Number.isFinite(nextOfflineDeadline)) {
       this._offlineTimer = setTimeout(() => {
         this._offlineTimer = null;
-        if (this.isConnected && this._hass) { this._generateAlerts(); this._render(true); }
+        if (this.isConnected && this._hass) this._run(() => { this._generateAlerts(); this._render(true); });
       }, Math.min(nextOfflineDeadline - now, 2147483647));
     }
 
@@ -4291,7 +4335,7 @@ class HADeviceHealth extends HTMLElement {
     if (this._haNowFor !== states) {
       this._haNowFor = states;
       const latest = dhLatestUpdate(states);
-      if (latest !== this._haNowValue) { this._haNowValue = latest; this._haSeenAt = Date.now(); }
+      if (latest !== this._haNowValue) { this._haNowValue = latest; this._haSeenAt = this._seenStates === states ? this._seenStatesAt : Date.now(); }
     }
     return this._haNowValue;
   }
@@ -5130,7 +5174,7 @@ class HADeviceHealth extends HTMLElement {
   // inPlace (background refresh): when only the active tab's content changed,
   // replace just that region and skip the DOM write when nothing changed.
   _render(inPlace = false) {
-    try { return this._renderCardV540(inPlace); } finally { this._syncMissingEntity(); this._syncPanelToolbarV541(); }
+    try { return this._run(() => this._renderCardV540(inPlace)); } finally { this._syncMissingEntity(); this._syncPanelToolbarV541(); }
   }
 
   // 5.4.4: an area that no longer exists. Home Assistant may not have sent the areas yet.

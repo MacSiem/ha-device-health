@@ -437,7 +437,7 @@ The battery automation triggers when a reading drops to the low battery threshol
 or below it, like the card. The offline automation lists the entities that belong
 to a device in the card: `device_tracker`, `binary_sensor` (also connection sensors),
 `switch`, `light`, `climate` and `sensor`. It leaves out battery and signal readings
-(entity IDs ending in `_battery` or `_signal`), entities without a device, the sun and
+(entity IDs with `_battery` or `_signal`), entities without a device, the sun and
 Device Health itself. It counts differently from the card: it reports an entity
 that stays `unavailable` for the configured
 duration, and does not report a connection sensor that says disconnected (`off`)
