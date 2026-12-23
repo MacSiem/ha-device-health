@@ -14,6 +14,8 @@ async function withCard(config, run, setup = {}) {
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
     await page.route('http://card.test/**', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body style="margin:0"></body>' }));
     await page.goto('http://card.test/');
+    // When each tap was really made and handled: a busy machine makes the second one late.
+    await page.evaluate(() => { window.taps = []; window.addEventListener('click', event => { if (event.detail > 0) window.taps.push([event.timeStamp, performance.now()]); }, true); });
     await page.addScriptTag({ content: SOURCE });
     await page.evaluate(async ({ config, setup }) => {
       const at = new Date(Date.now() - 9e6).toISOString(), state = (id, value, attributes = {}) => [id, { entity_id: id, state: value, last_changed: at, last_updated: at, attributes }];
@@ -30,7 +32,12 @@ async function withCard(config, run, setup = {}) {
         callWS: async message => { calls.push(message.type); await later(); if (setup.fail === message.type && !window.repaired) throw new Error('x'); return reply[message.type]; } };
       const card = document.createElement('ha-device-health');
       card.setConfig({ show_help: false, show_support: false, ...config });
-      document.body.append(card); card.hass = hass; window.card = card;
+      // Home Assistant's own dialog manager: it shows the window next to the card, not inside it.
+      if (setup.native) { customElements.define('home-assistant', class extends HTMLElement {
+        provideHass(element) { element.hass = hass; }
+        connectedCallback() { this.attachShadow({ mode: 'open' }).append(card); this.addEventListener('show-dialog', async ({ detail }) => { await detail.dialogImport(); const element = document.createElement(detail.dialogTag); this.provideHass(element); element.showDialog(detail.dialogParams); this.shadowRoot.append(element); }); }
+      }); document.body.append(document.createElement('home-assistant')); } else document.body.append(card);
+      card.hass = hass; window.card = card;
       await new Promise(resolve => setTimeout(resolve, 200));
       if (!config.variant) card.setActiveTab(setup.tab || 'alerts');
     }, { config, setup });
@@ -42,9 +49,24 @@ async function withCard(config, run, setup = {}) {
       async hold(selector) { await button(selector).focus(); for (let i = 0; i < 20; i += 1) { await page.keyboard.down('Enter'); await page.waitForTimeout(40); } await page.keyboard.up('Enter'); await page.waitForTimeout(150); },
       // Two taps on the same spot.
       async tapTwice(selector, gap) { const target = button(selector); await target.scrollIntoViewIfNeeded(); const box = await target.boundingBox(), at = [box.x + box.width / 2, box.y + box.height / 2]; await page.mouse.click(...at); await page.waitForTimeout(gap); await page.mouse.click(...at); await page.waitForTimeout(250); },
+      // Milliseconds between the last two taps: as made (0) or as handled (1).
+      gap: (kind = 0) => page.evaluate(kind => { const [first, second] = window.taps.slice(-2); return second[kind] - first[kind]; }, kind),
       focused: () => page.evaluate(() => { let node = document.activeElement; while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement; return node ? `${node.localName}.${node.className}` : ''; }) };
     await run(x);
   } finally { await browser.close(); }
+}
+
+// The card ignores a second tap within 600 ms. A run whose second tap was made later than that
+// says nothing about it and is repeated; every run in time must pass.
+async function secondTap(config, run, { limit = 600, kind = 0 } = {}) {
+  const late = [];
+  while (late.length < 15) {
+    let gap;
+    await withCard(config, async x => { const check = await run(x); gap = await x.gap(kind); if (gap < limit) await check(); });
+    if (gap < limit) return;
+    late.push(Math.round(gap));
+  }
+  assert.fail(`no second tap within ${limit} ms: ${late}`);
 }
 
 const SAVES = [
@@ -55,21 +77,25 @@ const SAVES = [
 ];
 for (const [name, call, open] of SAVES) {
   test(`held Enter runs once: ${name}`, { skip, timeout: 60000 }, () => withCard({}, async x => { await x.hold(await open(x)); assert.equal(await x.count(call), 1); }));
-  for (const gap of [250, 400, 550]) test(`a second tap after ${gap} ms runs nothing: ${name}`, { skip, timeout: 60000 }, () => withCard({}, async x => {
-    const selector = await open(x), before = await x.page.evaluate(() => window.calls.filter(item => item.includes('policy/get')).length); await x.tapTwice(selector, gap);
-    assert.equal(await x.count(call), 1); assert.equal(await x.count('policy/get'), before); }));
+  for (const gap of [250, 400, 550]) test(`a second tap after ${gap} ms runs nothing: ${name}`, { skip, timeout: 180000 }, () => secondTap({}, async x => {
+    const selector = await open(x), before = await x.count('policy/get'); await x.tapTwice(selector, gap);
+    return async () => { assert.equal(await x.count(call), 1); assert.equal(await x.count('policy/get'), before); }; }));
 }
 for (const variant of ['tile', 'button', 'compact']) {
   test(`held Enter opens the card window and leaves it open (${variant})`, { skip, timeout: 60000 }, () => withCard({ variant }, async x => { await x.hold('[data-hat-open]'); assert.equal(await x.dialog(), true); }));
-  for (const gap of [250, 550]) test(`a second tap after ${gap} ms leaves the card window as it opened (${variant})`, { skip, timeout: 60000 }, () => withCard({ variant }, async x => {
+  for (const gap of [250, 550]) test(`a second tap after ${gap} ms leaves the card window as it opened (${variant})`, { skip, timeout: 180000 }, () => secondTap({ variant }, async x => {
     // The small card lies where the window's close button appears.
     await x.page.evaluate(() => { document.body.style.paddingTop = '4px'; }); const box = await x.button('[data-hat-open]').boundingBox();
-    const at = [Math.min(366, box.x + box.width - 4), 24]; await x.page.mouse.click(...at); await x.page.waitForTimeout(gap); await x.page.mouse.click(...at); await x.page.waitForTimeout(200); assert.equal(await x.dialog(), true); }));
+    const at = [Math.min(366, box.x + box.width - 4), 24]; await x.page.mouse.click(...at); await x.page.waitForTimeout(gap); await x.page.mouse.click(...at); await x.page.waitForTimeout(200); return async () => assert.equal(await x.dialog(), true); }));
 }
 test('held Enter opens the automation preview and leaves it open', { skip, timeout: 60000 }, () => withCard({}, async x => { await x.hold('.background-alerts-generate'); assert.equal(await x.dialog(), true); }));
 test('held Enter opens "Add to my dashboard" and leaves it open', { skip, timeout: 60000 }, () => withCard({}, async x => { await x.hold('[data-device-dashboard-footer] button'); assert.equal(await x.dialog(), true); }));
+test('held Enter leaves "Add to my dashboard" open in the Home Assistant dialog', { skip, timeout: 60000 }, () => withCard({}, async x => {
+  const open = () => x.page.locator('ha-tools-device-dashboard-placement-dialog-v53 [data-ha-tools-placement]').count();
+  await x.hold('[data-device-dashboard-footer] button'); assert.equal(await open(), 1);
+  await x.page.keyboard.press('Enter'); await x.page.waitForTimeout(100); assert.equal(await open(), 0, 'a new press on Cancel closes it'); }, { native: true }));
 test('held Enter hides one alert', { skip, timeout: 60000 }, () => withCard({}, async x => { const left = () => x.button('.alert-dismiss').page().locator('ha-device-health .alert-dismiss').count(); const before = await left(); await x.hold('.alert-dismiss'); assert.equal(await left(), before - 1); }));
-test('a second tap hides no other alert', { skip, timeout: 60000 }, () => withCard({}, async x => { const left = () => x.page.locator('ha-device-health .alert-dismiss').count(); const before = await left(); await x.tapTwice('.alert-dismiss', 400); assert.equal(await left(), before - 1); }));
+test('a second tap hides no other alert', { skip, timeout: 180000 }, () => secondTap({}, async x => { const left = () => x.page.locator('ha-device-health .alert-dismiss').count(); const before = await left(); await x.tapTwice('.alert-dismiss', 400); return async () => assert.equal(await left(), before - 1); }));
 for (const [name, selector, config, setup] of [['the tip', '.intro-dismiss', { show_help: true }], ['the support line', '.support-dismiss', { show_support: true }],
   ['an alert', '.alert-dismiss', {}], ['Cancel in feature access', '.access-cancel', {}], ['Close in notifications', '.dh-notify-close', {}], ['Retry of the device list', '.registry-retry', {}, { fail: 'config/device_registry/list' }]]) {
   test(`keyboard focus stays in the card after ${name} goes away`, { skip, timeout: 60000 }, () => withCard(config, async x => {
@@ -77,5 +103,5 @@ for (const [name, selector, config, setup] of [['the tip', '.intro-dismiss', { s
     await x.button(selector).waitFor(); await x.page.waitForTimeout(700); await x.page.evaluate(() => { window.repaired = true; }); await x.button(selector).focus(); await x.page.keyboard.press('Enter'); await x.page.waitForTimeout(300);
     assert.equal(await x.button(selector).count() === 0 || selector === '.alert-dismiss', true, 'gone'); assert.doesNotMatch(await x.focused(), /^(body|ha-device-health)?\.?$/); }, setup));
 }
-test('a later tap saves again', { skip, timeout: 60000 }, () => withCard({}, async x => { await x.tapTwice(await SAVES[0][2](x), 900); assert.equal(await x.count('notifications/set'), 2); }));
-test('a small card keeps its own double tap', { skip, timeout: 60000 }, () => withCard({ variant: 'tile', tap_target: 'none', double_tap_action: 'full' }, async x => { await x.tapTwice('[data-hat-open]', 120); assert.equal(await x.dialog(), true); }));
+test('a later tap saves again', { skip, timeout: 60000 }, () => withCard({}, async x => { await x.tapTwice(await SAVES[0][2](x), 900); assert.ok(await x.gap() >= 600); assert.equal(await x.count('notifications/set'), 2); }));
+test('a small card keeps its own double tap', { skip, timeout: 180000 }, () => secondTap({ variant: 'tile', tap_target: 'none', double_tap_action: 'full' }, async x => { await x.tapTwice('[data-hat-open]', 120); return async () => assert.equal(await x.dialog(), true); }, { limit: 240, kind: 1 }));

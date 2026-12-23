@@ -1768,7 +1768,7 @@ background:var(--hat-l-bg);border:var(--hat-l-border);border-radius:var(--hat-l-
 // Its provideHass subscription supplies current identity after Lovelace replaces
 // the initiating card. Neither an old card nor a cached hass authorizes Undo.
 function createNativeDashboardPlacementV53(options) {
-  const {host, getHass, getCardConfig, getSourceKey, createGuard} = options;
+  const {host, getHass, getCardConfig, getSourceKey, createGuard, guardPress} = options;
   let ancestor = host;
   while (ancestor && ancestor.localName !== 'home-assistant')
     ancestor = ancestor.parentElement || ancestor.getRootNode?.().host;
@@ -1812,7 +1812,7 @@ function createNativeDashboardPlacementV53(options) {
         this._unsubscribe = guard.subscribe(() => this.closeDialog());
         this._routeChanged = () => { if (!this._sourceCurrent()) this.closeDialog(); };
         for (const event of ['location-changed','popstate','hashchange']) win.addEventListener(event,this._routeChanged);
-        this._controller ||= createDashboardPlacementV53({host:this,nativeOwned:true,
+        this._controller ||= createDashboardPlacementV53({host:this,nativeOwned:true,guardPress,
           getHass:() => this._sourceCurrent() && this._guard?.current(this._token,true) ? this._hass : null,
           getCardConfig:() => this._request?.card,
           getSourceKey:() => this._token?.epoch,
@@ -1891,9 +1891,9 @@ function createNativeDashboardPlacementV53(options) {
 // the race with another editor between the final read and the native save.
 function createDashboardPlacementV53({host, getHass, getCardConfig,
   cardTypes = ['custom:ha-device-health'],
-  getSourceKey = () => null, createGuard, nativeOwned = false, onClose = () => {}}) {
+  getSourceKey = () => null, createGuard, nativeOwned = false, onClose = () => {}, guardPress = () => {}}) {
   if (!nativeOwned) {
-    const native = createNativeDashboardPlacementV53({host,getHass,getCardConfig,getSourceKey,cardTypes,createGuard});
+    const native = createNativeDashboardPlacementV53({host,getHass,getCardConfig,getSourceKey,cardTypes,createGuard,guardPress});
     if (native) return native;
   }
   const known = ['custom:ha-device-health'];
@@ -2170,6 +2170,8 @@ dialog[data-ha-tools-placement]{box-sizing:border-box;width:min(640px,calc(100vw
     dialog.querySelector('[data-cancel]').addEventListener('click', close);
     dialog.addEventListener('cancel', e => {e.preventDefault(); close();});
     dialog.addEventListener('close', () => { if (dialog && !dialog.open) close(); });
+    // Home Assistant shows this window outside the card, where the card's own guard does not reach.
+    guardPress(dialog);
     host.append(dialog);
     if (typeof dialog.showModal === 'function') dialog.showModal(); else dialog.open = true;
   }
@@ -7256,7 +7258,7 @@ ${_FAMILY_RECORD_CSS}
       if (!this._placementAllowedV53()) return;
       const guard=this._placementIdentityV53();
       if (!this._placementUnsubscribeV53) this._placementUnsubscribeV53=guard.subscribe(()=>this._dashboardPlacementV53?.close());
-      this._dashboardPlacementV53 ||= createDashboardPlacementV53({host:this,getHass:()=>this._placementAllowedV53()?this._hass:null,getCardConfig:()=>this._placementConfigV53(),getSourceKey:()=>this._placementIdentityV53().snapshot().epoch,createGuard:createTariffGuardV3,cardTypes:['custom:ha-device-health']});
+      this._dashboardPlacementV53 ||= createDashboardPlacementV53({host:this,getHass:()=>this._placementAllowedV53()?this._hass:null,getCardConfig:()=>this._placementConfigV53(),getSourceKey:()=>this._placementIdentityV53().snapshot().epoch,createGuard:createTariffGuardV3,guardPress:dhPressOnce,cardTypes:['custom:ha-device-health']});
       this._dashboardPlacementV53.open();
     });
     container.append(footer);
