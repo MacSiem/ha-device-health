@@ -147,6 +147,8 @@ test('a trigger of the user is never taken for the one of the card', async () =>
     ['clearly not ours', [{ ...LEVEL, below: undefined, above: 90 }], [GONE], [{ ...LEVEL, below: undefined, above: 90 }, NEW_LEVEL], [GONE, NEW_OFFLINE], [true, true]],
     ['off next to ours', [LEVEL], [GONE, OURS], [level], [GONE, mine], [false, false]],
     ['by its ID, whatever the others are', [urgent, { ...level, below: 7 }], [HALF, { ...mine, entity_id: ['sensor.x'], for: { minutes: 9 } }], [urgent, { ...level, below: 7 }], [HALF, { ...mine, for: { minutes: 9 } }], [false, false]],
+    ['a copy with our ID before ours', [{ ...level, below: 5 }, level], [{ ...mine, entity_id: ['sensor.hub_temperature'], for: { minutes: 5 } }, mine], [{ ...level, below: 5 }, level], [{ ...mine, entity_id: ['sensor.hub_temperature'], for: { minutes: 5 } }, mine], [false, false]],
+    ['two with our ID and other values', [{ ...level, below: 5 }, { ...level, below: 7 }], [{ ...mine, entity_id: ['sensor.x'], for: { minutes: 5 } }, { ...HALF, id: 'device_health_offline' }], [{ ...level, below: 5 }, { ...level, below: 7 }], [{ ...mine, for: { minutes: 5 } }, sorted({ ...HALF, id: 'device_health_offline' })], [false, false]],
   ]) {
     const clean = triggers => triggers.map(trigger => plain(trigger.id === 'device_health_offline' ? sorted(trigger) : trigger));
     const saved = await saveBoth(battery(...plain(b)), offline(...plain(o)));

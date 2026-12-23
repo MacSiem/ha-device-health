@@ -458,9 +458,10 @@ actions you added. To use another threshold or time, change it in the automation
 delete the automation and create it again. The card finds its own trigger by the ID
 `device_health_battery` or `device_health_offline`; in automations from before 5.4.4 it
 is the only trigger for these entities with the default threshold or time or the one set in
-the card, or else the only trigger for these entities at all. In every other case the card
-changes none of them, adds its own, and says that the automation has other triggers for the
-same entities and may send a notification twice. If the card
+the card, or else the only trigger for these entities at all, and nothing in it shows that
+it is yours. In every other case the card changes none of them and adds its own. If another
+trigger has an entity in common with it, the card says that the automation may send a
+notification twice. If the card
 cannot check whether the automation exists, nothing is written. The preview shows exactly
 what will be saved, or, when it cannot read existing automations, says that they keep
 your changes. The battery list is limited to the first 150

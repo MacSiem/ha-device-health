@@ -4473,7 +4473,9 @@ class HADeviceHealth extends HTMLElement {
       : list(item.to).join() === ours.to && minutes(item.for) === value);
     const now = battery ? Number(ours.below.toFixed(2)) : ours.for.minutes, standard = DH_NUMBER_DEFAULTS[battery ? "battery_warning" : "offline_alert_minutes"];
     const kind = triggers.filter(item => (item?.platform || item?.trigger) === ours.platform), fresh = new Set(ours.entity_id);
-    let found = kind.find(item => item.id === ours.id), sharing = [];
+    // Somebody may have copied our trigger with its ID: then the values decide, or else the first one.
+    const named = kind.filter(item => item.id === ours.id), exact = named.filter(item => has(item, now) || has(item, standard));
+    let found = exact.length === 1 ? exact[0] : named[0], sharing = [];
     if (!found) {
       sharing = kind.filter(item => list(item.entity_id).some(id => fresh.has(id)));
       const written = sharing.filter(item => has(item, now) || has(item, standard));
@@ -5984,7 +5986,7 @@ class HADeviceHealth extends HTMLElement {
 
       .automation-yaml-preview {
         width: 100%;
-        min-height: 320px;
+        height: clamp(180px, 40vh, 320px);
         resize: vertical;
         padding: 12px;
         border: 1px solid var(--dc);

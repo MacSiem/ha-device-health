@@ -22,6 +22,8 @@ const SPOTS = [
     "letter-spacing: -0.02em;  background: linear-gradient(135deg, #6366f1, #ec4899);  -webkit-background-clip: text; background-clip: text; color: transparent;  display: flex;"],
   // Names without spaces break instead of widening the page.
   ["\n      /* A name without spaces breaks instead of widening the page. */\n      .network-item, .alert-history-item, .area-breakdown, .area-breakdown > div { min-width: 0; overflow-wrap: anywhere; }\n      :host .area-control select { flex: 0 1 auto; }", ""],
+  // The YAML preview has a height of its own; the 44 px rule for touch targets won over its min-height.
+  ["        height: clamp(180px, 40vh, 320px);\n        resize: vertical;", "        min-height: 320px;\n        resize: vertical;"]
 ];
 function contrastBack(html, name) {
   for (const [now, before] of SPOTS) {
