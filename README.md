@@ -63,41 +63,21 @@ address. Opened as a sidebar panel, the address records the selected tab.
 
 ## Screenshots
 
-Version 4.3 adds recorded history with selectable measurements and observed
-episodes. These two frames show actual Recorder records from synthetic QA sensors
-in Home Assistant 2026.10.1; the short test sequence is clustered near the end of
-the seven-day range. No older measurements have been invented to fill the chart.
-
-| History chart, English and light | Recorded episodes, Polish and dark |
-|---|---|
-| ![Selected battery measurement with timestamp and separate voltage chart](docs/screenshots/history-chart-light.png) | ![Recorded low-battery and availability episodes with recovery dates](docs/screenshots/history-episodes-dark.png) |
-
-The earlier overview frames below were captured for 4.2.9; they illustrate the
-existing tabs and are not evidence of the new history features.
-
-### Device summary in 5.3
-
-These native Home Assistant frames were captured from a 5.3 pre-release build
-with synthetic QA devices. They show the separate unavailable and
-no-entity-state counts, area grouping and sorting. See
-[the provenance](docs/screenshots/README.md) for the exact build.
-
-| English, light, Sections 12 | Polish, dark, Panel at 390 px |
-|---|---|
-| ![Device summary in English light Sections 12](docs/screenshots/device-summary-en-light.png) | ![Device groups in Polish dark Panel](docs/screenshots/device-groups-pl-dark.png) |
-
-These are native Home Assistant screenshots with synthetic QA devices and
-reserved test addresses. They show the English light theme and Polish dark
-theme; the device table is filtered to the three QA devices.
+*Captured from the 5.4.4 card with example data; no real household is shown. See
+[how the images were made](docs/screenshots/README.md).*
 
 | View | English, light | Polish, dark, narrow |
 |---|---|---|
-| Devices | ![Devices in native HA](docs/screenshots/card-devices-light.png) | ![Urządzenia w natywnym HA](docs/screenshots/card-devices-dark.png) |
-| Batteries | ![Battery readings in native HA](docs/screenshots/card-batteries-light.png) | ![Baterie w natywnym HA](docs/screenshots/card-batteries-dark.png) |
-| Network | ![Two Wi-Fi devices, one BLE device and a real synthetic signal reading](docs/screenshots/card-network-light.png) | ![Sieć w natywnym HA](docs/screenshots/card-network-dark.png) |
-| Alerts | ![Device alerts and history in native HA](docs/screenshots/card-alerts-light.png) | ![Alerty w natywnym HA](docs/screenshots/card-alerts-dark.png) |
+| Devices | ![Devices: summary, status distribution and table](docs/screenshots/card-devices-light-5.4.4.png) | ![Urządzenia: podsumowanie, rozkład stanów i lista](docs/screenshots/card-devices-dark-5.4.4.png) |
+| Batteries | ![Batteries sorted from the lowest reading](docs/screenshots/card-batteries-light-5.4.4.png) | ![Baterie od najsłabszej](docs/screenshots/card-batteries-dark-5.4.4.png) |
+| Network | ![Network: connection types and signal strength](docs/screenshots/card-network-light-5.4.4.png) | ![Sieć: rodzaje połączeń i siła sygnału](docs/screenshots/card-network-dark-5.4.4.png) |
+| Alerts | ![Alerts with background alerts and problem notifications](docs/screenshots/card-alerts-light-5.4.4.png) | ![Alerty z alertami w tle i powiadomieniami o problemach](docs/screenshots/card-alerts-dark-5.4.4.png) |
 
-Additional native checks show [router disconnection with GPS and another connected device staying online](docs/screenshots/review-router-connectivity.png), and [a valid −95 dBm attribute reading when signal entities are damaged](docs/screenshots/review-rssi-fallback.png). Screenshot source commits and test scope are recorded in [the provenance](docs/screenshots/README.md).
+Recorded history of one device, with a selected measurement and with observed episodes:
+
+| History chart, English and light | Recorded episodes, Polish and dark |
+|---|---|
+| ![Battery chart with a selected measurement](docs/screenshots/history-chart-light-5.4.4.png) | ![Zapisane epizody niskiej baterii i niedostępności](docs/screenshots/history-episodes-dark-5.4.4.png) |
 
 Dark mode follows your Home Assistant theme. The signal chart uses available
 RSSI readings. Invalid signal entities are skipped in favor of valid sibling
@@ -264,7 +244,8 @@ changed only after the settings themselves are safely on disk; if it cannot be u
 it is deleted. If the settings cannot be written to disk, or an old copy cannot be deleted,
 the previous settings stay in force and their copy is kept; the card says
 "Settings were not saved. Check the free disk space and the Home Assistant log, then save again."
-and keeps your choices. A new installation has no settings
+and keeps your choices. If the file cannot be read back at that moment, the new settings may
+already apply: open **Feature access** again to see them. A new installation has no settings
 file, which is not damage; a file that is simply gone, with no copy and nothing set
 aside, looks the same, so access then starts with the defaults. Damaged settings without a copy
 do not come back when you remove and add the integration: the new one starts with

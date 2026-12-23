@@ -147,8 +147,8 @@
     subscribeMessage: async () => () => {},
   };
   const hass = {
-    language: 'en', selectedLanguage: 'en',
-    locale: { language: 'en', number_format: 'language', time_format: '24', date_format: 'language', time_zone: 'server' },
+    language: params.get('lang') || 'en', selectedLanguage: params.get('lang') || 'en',
+    locale: { language: params.get('lang') || 'en', number_format: 'language', time_format: '24', date_format: 'language', time_zone: 'server' },
     themes: { darkMode: theme === 'dark', default_theme: 'default', themes: {} }, selectedTheme: null,
     config: { version: '2026.12.1', time_zone: 'Europe/London', components: ['history', 'recorder', 'ha_device_health', 'automation', 'zha', 'mobile_app'], unit_system: { temperature: '°C' }, location_name: 'Home' },
     user: { id: 'u-owner-01', name: 'Alex', is_admin: true, is_owner: true, is_active: true, group_ids: ['system-admin'] },

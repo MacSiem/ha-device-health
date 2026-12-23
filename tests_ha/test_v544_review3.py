@@ -6,6 +6,7 @@ reaches its time limit only when the test moves the clock.
 import asyncio
 import itertools
 import json
+import os
 import time
 from contextlib import asynccontextmanager
 from datetime import timedelta
@@ -553,23 +554,33 @@ async def test_a_failed_read_after_a_good_write_is_tried_again(access, failures)
             assert json.loads((item.folder / f"{DOMAIN}.recovery").read_text())["data"]["access"]["policy"] == STRICT
 
 
-async def test_removal_keeps_an_old_copy_that_cannot_be_updated(access):
+@pytest.mark.parametrize("rename", [True, False])
+async def test_removal_when_the_copy_cannot_be_updated(access, rename):
+    """The latest settings come back; only when even a rename fails, the old copy."""
     async def fail(*_args):
         raise WriteError("full")
 
+    def no_rename(*_args):
+        raise OSError("read-only")
+
     async with access() as item:
-        assert await item.save(STRICT, 0) == {"revision": 1}
+        await item.data["recovery"].async_save({"access": {"policy": COPIES["narrower"][0] if not rename else WIDE, "revision": 9}})
         await item.data["store"].async_save({"policy": OLD, "revision": 2})
+        left = item.path
         real = Store._async_write_data
 
         async def write(store, *args):
             await (fail() if store.key.endswith(".recovery") else real(store, *args))
 
-        with patch.object(Store, "_async_write_data", write):
+        with patch.object(Store, "_async_write_data", write), \
+                patch("custom_components.ha_device_health.recovery.os.replace", os.replace if rename else no_rename):
             assert await item.hass.config_entries.async_remove(item.entry_id)
+        assert left.exists() is not rename
         await item.hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
         await item.hass.async_block_till_done()
-        assert await item.member_reads() is False
+        assert await _seen(item) == (SEEN_OLD if rename else (False, False))
+        copy = json.loads((item.folder / f"{DOMAIN}.recovery").read_text())["data"]
+        assert set(copy) == {"access"}, "written in the usual form again"
 
 
 async def test_a_save_while_home_assistant_stops_is_not_confirmed(access):

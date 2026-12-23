@@ -109,15 +109,19 @@ async def async_delete_copy(recovery_store):
         raise CopyError("The old copy of the access settings could not be deleted") from err
 
 
-async def _async_valid(store, key=None):
-    """The valid access settings in a file, or None."""
+def _copied(raw):
+    """The settings in the copy; on removal the settings file itself may have become the copy."""
+    return raw.get("access", raw) if isinstance(raw, dict) else None
+
+
+async def _async_valid(store):
+    """The valid access settings in a file or its copy, or None."""
     try:
         raw = await store.async_load()
     except Exception:  # noqa: BLE001 - damaged or unreadable
         return None
-    if key:
-        raw = raw.get(key) if isinstance(raw, dict) else None
-    return raw if valid_access(raw) else None
+    access = _copied(raw)
+    return access if valid_access(access) else None
 
 
 async def async_save_settings(access, access_store, recovery_store):
@@ -128,7 +132,7 @@ async def async_save_settings(access, access_store, recovery_store):
     next start updates the copy.
     """
     before = await _async_valid(access_store)
-    kept = await _async_valid(recovery_store, "access")
+    kept = await _async_valid(recovery_store)
     if not await async_save(access_store, access):
         return False
     try:
@@ -159,11 +163,15 @@ async def async_keep(access_store, recovery_store):
     if not valid_access(raw):
         _LOGGER.warning("Device Health kept its access settings file, it is not valid")
         return False
-    # An old copy stays when it cannot be updated: without one, adding Device
-    # Health again would start with the defaults, which allow everyone everything.
     if not await _async_on_disk(recovery_store, {"access": raw}) and not await async_save(recovery_store, {"access": raw}):
-        _LOGGER.warning("Device Health kept its access settings file, it could not be copied")
-        return False
+        # The file itself becomes the copy: that works on a full disk too, and an
+        # old copy, which may allow more, does not come back.
+        try:
+            await access_store.hass.async_add_executor_job(os.replace, access_store.path, recovery_store.path)
+            return True
+        except Exception:  # noqa: BLE001 - an old copy is still stricter than the defaults
+            _LOGGER.warning("Device Health kept its access settings file, it could not be copied", exc_info=True)
+            return False
     await access_store.async_remove()
     return True
 
@@ -186,7 +194,7 @@ async def async_restore(access_store, recovery_store):
     except Exception:  # noqa: BLE001 - setup continues without the copy
         _LOGGER.warning("Device Health could not read its recovered access settings", exc_info=True)
         return False
-    access = raw.get("access") if isinstance(raw, dict) else None
+    access = _copied(raw)
     if not valid_access(access):
         return False
     await async_save(access_store, access)
